@@ -1,0 +1,31 @@
+{
+  "name": "kairos",
+  "owner": {
+    "name": "clochard04",
+    "email": "peppecastellos245@icloud.com"
+  },
+  "metadata": {
+    "description": "HANDOFF.md workflow plugin for Claude Code — an argument-steered, section-aware digest auto-injected at session start, session-scope declaration and project-essence memory via /kairos-start, mechanical git-state checkpoints around compaction/session-end, and drift detection, so restarts don't re-derive context or burn tokens re-exploring the codebase."
+  },
+  "plugins": [
+    {
+      "name": "kairos",
+      "source": "./",
+      "description": "Push-based, mechanical-first session continuity: section-aware HANDOFF.md digest injection with argument-steered saves, session-scope tracking, automatic checkpointing, and drift detection across Claude Code sessions.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "keywords": [
+        "kairos",
+        "handoff",
+        "session-management",
+        "memory",
+        "context",
+        "token-savings",
+        "checkpoint",
+        "drift-detection",
+        "session-scope"
+      ],
+      "category": "workflow"
+    }
+  ]
+}

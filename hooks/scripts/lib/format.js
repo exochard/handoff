@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Text builders for what session-start.js injects as additionalContext,
+ * plus the marker-string contract with commands/kairos-resume.md.
+ *
+ * CROSS-FILE CONTRACT: the three MARKER_* constants below must appear
+ * verbatim (character-for-character) in commands/kairos-resume.md's
+ * Step 0 detection logic, since a markdown command can't require() this
+ * module. tests/hooks/resume-marker-contract.test.js greps that file for
+ * these exact exported strings — if you change a marker here, update
+ * commands/kairos-resume.md's Step 0 in the same change or that test
+ * will fail.
+ *
+ * The `[handoff:session-start]` prefix on every marker is deliberately left
+ * unchanged by the Kairos rename, even though hooks/hooks.json's matching
+ * hook id was renamed to `kairos:session-start` — the prefix is a fixed
+ * string identifying which *hook script* produced the line, not a mirror of
+ * the hook id or the plugin's product name, and there is no code anywhere
+ * that requires the two to stay in sync. Only the descriptive suffix after
+ * the prefix changes across markers.
+ */
+
+const MARKER_FULL = '[handoff:session-start] full digest+body injected';
+const MARKER_PARTIAL = '[handoff:session-start] partial body injected (some sections withheld)';
+const MARKER_LEGACY = '[handoff:session-start] legacy format injected (no digest found)';
+
+function shortSha(sha) {
+  return sha ? sha.slice(0, 8) : '(none)';
+}
+
+function formatDigestBlock(digest) {
+  const lines = [
+    'HANDOFF digest:',
+    `  project: ${digest.project || '(unnamed)'}`,
+    `  status: ${digest.status || '(unspecified)'}`,
+    `  branch: ${digest.branch || 'N/A'}`,
+    `  commit: ${shortSha(digest.commit_sha)}`,
+    `  goal: ${digest.goal || '(none recorded)'}`,
+    `  next step: ${digest.next_step || '(none recorded)'}`,
+    `  blockers: ${digest.blockers_count != null ? digest.blockers_count : '(unknown)'}`,
+    `  last updated: ${digest.last_updated || '(unknown)'}`,
+  ];
+  return lines.join('\n');
+}
+
+function formatDriftWarning(digest, actualBranch, actualSha, commitsAheadOrNull) {
+  const parts = ['DRIFT WARNING: recorded state no longer matches the working tree.'];
+  if (digest.branch && actualBranch && digest.branch !== actualBranch) {
+    parts.push(`  recorded branch: ${digest.branch} — actual branch: ${actualBranch}`);
+  }
+  if (digest.commit_sha && actualSha && digest.commit_sha !== actualSha) {
+    if (commitsAheadOrNull === null) {
+      parts.push(
+        `  recorded commit ${shortSha(digest.commit_sha)} is unreachable from HEAD ` +
+          `(history may have been rewritten) — actual: ${shortSha(actualSha)}`
+      );
+    } else {
+      parts.push(
+        `  recorded commit ${shortSha(digest.commit_sha)} is ${commitsAheadOrNull} ` +
+          `commit(s) behind actual HEAD ${shortSha(actualSha)}`
+      );
+    }
+  }
+  parts.push('  Treat "Next Step" and any file/line references with suspicion until verified.');
+  return parts.join('\n');
+}
+
+function formatCompactCheckpointBlock(checkpoint) {
+  const git = checkpoint.git || {};
+  const lines = [
+    'Last mechanical checkpoint (written automatically, zero LLM judgment involved):',
+    `  written by: ${checkpoint.written_by || '(unknown)'} at ${checkpoint.written_at || '(unknown)'}`,
+    `  branch: ${git.branch || 'N/A'}`,
+    `  commit: ${shortSha(git.commit_sha)}`,
+    `  dirty: ${git.dirty === true ? 'yes' : 'no'}`,
+  ];
+  if (git.diff_stat) {
+    lines.push(`  diff stat: ${git.diff_stat}`);
+  }
+  if (Array.isArray(git.changed_files) && git.changed_files.length > 0) {
+    const fileList = git.changed_files.map((f) => `    ${f.status} ${f.path}`).join('\n');
+    lines.push('  changed files:');
+    lines.push(fileList);
+  }
+  return lines.join('\n');
+}
+
+function formatSavingsLine(injectedChars, onDiskChars) {
+  if (!onDiskChars || onDiskChars <= 0) {
+    return `Injected ${injectedChars} chars (no on-disk comparison available).`;
+  }
+  const pct = Math.max(0, Math.round((1 - injectedChars / onDiskChars) * 100));
+  return (
+    `Injected ${injectedChars} chars into context vs. ${onDiskChars} chars on disk ` +
+    `(${pct}% smaller than injecting the full file).`
+  );
+}
+
+// heading names are used verbatim (case-preserved) so they read naturally
+// alongside the section headers already injected above them.
+function formatWithheldSections(headings, filePath) {
+  if (!Array.isArray(headings) || headings.length === 0) return '';
+  return (
+    `Not shown this run (body over the injection threshold): ${headings.join(', ')}. ` +
+    `Read ${filePath} directly or run /kairos-resume for a structured briefing of just ` +
+    'those sections.'
+  );
+}
+
+module.exports = {
+  MARKER_FULL,
+  MARKER_PARTIAL,
+  MARKER_LEGACY,
+  formatDigestBlock,
+  formatDriftWarning,
+  formatCompactCheckpointBlock,
+  formatWithheldSections,
+  formatSavingsLine,
+};
