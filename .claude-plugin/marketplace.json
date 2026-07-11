@@ -1,11 +1,11 @@
 {
-  "name": "kairos",
+  "name": "praxis",
   "owner": {
     "name": "clochard04",
     "email": "peppecastellos245@icloud.com"
   },
   "metadata": {
-    "description": "HANDOFF.md workflow plugin for Claude Code — an argument-steered, section-aware digest auto-injected at session start, session-scope declaration and project-essence memory via /kairos-start, mechanical git-state checkpoints around compaction/session-end, and drift detection, so restarts don't re-derive context or burn tokens re-exploring the codebase."
+    "description": "Praxis — a family of small, philosophically-consistent Claude Code plugins: push not pull, mechanical-first over LLM-judgment-first, verification over trust. Starts with kairos (session continuity) and receipts (claim verification)."
   },
   "plugins": [
     {
@@ -24,6 +24,22 @@
         "checkpoint",
         "drift-detection",
         "session-scope"
+      ],
+      "category": "workflow"
+    },
+    {
+      "name": "receipts",
+      "source": "./receipts",
+      "description": "Mechanically cross-checks claims in the assistant's final turn text (tests pass, file X fixed, build succeeds) against that turn's actual tool-call evidence — pure regex matching, zero LLM calls, non-blocking warnings only.",
+      "version": "0.1.0",
+      "license": "MIT",
+      "keywords": [
+        "receipts",
+        "verification",
+        "claim-checking",
+        "mechanical",
+        "non-blocking",
+        "tool-evidence"
       ],
       "category": "workflow"
     }

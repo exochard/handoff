@@ -1,0 +1,22 @@
+{
+  "name": "receipts",
+  "version": "0.1.0",
+  "description": "Mechanically cross-checks claims in the assistant's final turn text against that turn's actual tool-call evidence — pure regex matching, zero LLM calls, non-blocking warnings only. Push not pull: verification happens automatically via hooks.",
+  "author": {
+    "name": "clochard04",
+    "email": "peppecastellos245@icloud.com"
+  },
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "receipts",
+    "verification",
+    "claim-checking",
+    "mechanical",
+    "non-blocking",
+    "tool-evidence"
+  ],
+  "commands": [
+    "./commands/"
+  ]
+}
