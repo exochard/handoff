@@ -3,7 +3,17 @@
 A Claude Code plugin that mechanically cross-checks claims the assistant makes in its
 final turn text — "tests pass," "I fixed `foo.js`," "the build succeeds" — against what
 the tool-call record actually shows happened that turn. Pure regex matching, zero LLM
-calls, non-blocking. The second plugin in the Praxis family, after Kairos.
+calls, non-blocking. A secondary plugin linked to [Kairos](../README.md) — installed
+from the same marketplace, but independent and optional; Kairos is the primary product
+here.
+
+**Status: hooks shelved as of 2026-07-11.** The `Stop` hook's regex claim-detector
+produced repeated false positives (mismatching quotes, attributions, and disclaimers as
+first-person assertions), enough that it cost more conversational turns than the checks
+were worth. Code and tests remain in place and green; `hooks/hooks.json` registers zero
+active hooks (`"_shelved"` field explains why) so installing this plugin currently does
+nothing at runtime. Re-enable only once `hooks/scripts/lib/claims.js` can reliably tell
+a real first-person assertion apart from a quote/attribution/disclaimer.
 
 ## The problem
 
@@ -69,12 +79,16 @@ containing a negation (`not`, `n't`, `no longer`) are discarded.
 
 ## Install
 
-From within Claude Code, in this directory's parent or pointing at it:
+Installable, but currently inert (see Status above — hooks are shelved). From within
+Claude Code:
 
 ```
-/plugin marketplace add /home/clochard/Projects/Handoff-Plugin
-/plugin install receipts@praxis
+/plugin marketplace add clochard04/handoff
+/plugin install receipts@handoff
 ```
+
+(If you're developing against a local clone instead, point `marketplace add` at that
+directory's absolute path instead of the GitHub shorthand.)
 
 ## Usage
 

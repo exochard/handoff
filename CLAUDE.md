@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-Project-level rules for working in this repo (the Kairos / Handoff-Plugin marketplace).
+Project-level rules for working in this repo (the `handoff` marketplace, hosting the
+Kairos and receipts plugins).
 Unlike `HANDOFF.md` — which is local, gitignored, session-scratch state that gets
 overwritten every `/kairos` run — this file is committed and persistent. Put rules here
 that need to survive a `HANDOFF.md` rewrite, not session narrative.

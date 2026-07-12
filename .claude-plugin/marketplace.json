@@ -1,11 +1,11 @@
 {
-  "name": "praxis",
+  "name": "handoff",
   "owner": {
     "name": "clochard04",
     "email": "peppecastellos245@icloud.com"
   },
   "metadata": {
-    "description": "Praxis — a family of small, philosophically-consistent Claude Code plugins: push not pull, mechanical-first over LLM-judgment-first, verification over trust. Starts with kairos (session continuity) and receipts (claim verification)."
+    "description": "Marketplace for HANDOFF.md-based Claude Code tooling. Hosts kairos (primary: push-based, mechanical-first session continuity) and receipts (secondary, linked-but-independent companion for claim verification, currently shelved pending a detector fix)."
   },
   "plugins": [
     {
@@ -30,7 +30,7 @@
     {
       "name": "receipts",
       "source": "./receipts",
-      "description": "Mechanically cross-checks claims in the assistant's final turn text (tests pass, file X fixed, build succeeds) against that turn's actual tool-call evidence — pure regex matching, zero LLM calls, non-blocking warnings only.",
+      "description": "Secondary companion to kairos: mechanically cross-checks claims in the assistant's final turn text (tests pass, file X fixed, build succeeds) against that turn's actual tool-call evidence — pure regex matching, zero LLM calls, non-blocking warnings only. Hooks currently shelved; see receipts/README.md for status.",
       "version": "0.1.0",
       "license": "MIT",
       "keywords": [
