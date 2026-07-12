@@ -29,7 +29,9 @@ disagree, `tests/hooks/resume-marker-contract.test.js` fails on purpose):
 already injected this session (nothing withheld) — re-reading and re-briefing at length
 would just burn tokens reprinting what's already in context. Instead, give a condensed
 one-paragraph recap (project, goal, next step, any blockers) and stop there. Do not
-perform Steps 1-3 below.
+perform Steps 1-3 below. Keep the recap in the past tense for anything drawn from the
+digest — it describes prior sessions, not this one. Don't imply this session has already
+made progress or is continuing momentum from before; it hasn't done anything yet.
 
 **If `[handoff:session-start] partial body injected (some sections withheld)` is
 present:** the always-injected sections (Goal, What NOT to Retry, Next Step) and a
@@ -81,7 +83,29 @@ Step" and any file/line references with suspicion until verified.
 Silently skip this check if there's no frontmatter, no recorded branch/commit_sha, or
 this isn't a git repository — nothing to compare against.
 
+**Checkpoint cross-check:** if `.handoff/checkpoint.json` exists at the project root,
+read it too — this is mechanical git-state written automatically by the `PreCompact`/
+`SessionEnd` hooks, safe to read on any `source` (not just `compact`; that gating only
+controls whether `SessionStart` injects it automatically, it doesn't make the file itself
+off-limits to read here). If its `git.dirty` is `false` and `git.changed_files` is empty,
+the working tree was already clean as of its `written_at` timestamp. If the file's
+recorded "Next Step" describes an action like "commit X" or "commit these changes,"
+treat it as likely already completed rather than presenting it as still pending — name
+this explicitly in Step 3's NEXT STEP line (e.g. "recorded as pending, but
+`.handoff/checkpoint.json` shows a clean tree as of `[written_at]` — likely already
+done, verify before redoing it"). Don't silently skip the step; state the recorded text
+and this observation together and let the user confirm either way. This is exactly the
+kind of stale "Next Step" a plain git check can catch mechanically instead of relying on
+the user to notice it manually.
+
 ### Step 3: Brief the user
+
+Everything in HANDOFF.md — Current State, Session Log, Decisions Made — describes *past*
+sessions, not this one. Report it in the past tense, as history. Do not frame the
+briefing with momentum or urgency language ("we've done a lot," "at this point you
+should...") unless it describes something this session has itself verified (e.g. the
+drift check in Step 2.5). A session that just started has accomplished nothing yet,
+regardless of how much history the file records.
 
 Respond with a structured briefing in this exact format:
 
@@ -104,7 +128,7 @@ OPEN QUESTIONS / BLOCKERS:
 [list, or "None"]
 
 NEXT STEP:
-[exact next step from the file, or "Not determined — recommend reviewing 'Open Questions' before starting"]
+[exact next step from the file, or "Not determined — recommend reviewing 'Open Questions' before starting" — append the checkpoint cross-check observation from Step 2.5 here if it fired]
 
 ════════════════════════════════════════════════
 Ready to continue. What would you like to do?
@@ -134,6 +158,9 @@ unreadable. You may need to recreate it with /kairos.`
 ## Notes
 
 - Never modify HANDOFF.md when resuming — it's read-only until `/kairos` runs again.
+- Historical content (Session Log, Current State, Decisions Made) describes past
+  sessions, not this one — report it as history, never as evidence of this session's own
+  progress, effort, or urgency.
 - The briefing format is fixed; do not skip sections even when empty — "None" still needs
   to be said explicitly. This applies in full to Steps 1-4; the trimmed
   only-withheld-sections briefing under Step 0's `MARKER_PARTIAL` case is the one
@@ -142,3 +169,8 @@ unreadable. You may need to recreate it with /kairos.`
 - Step 0's marker-string check is what avoids the double cost of `SessionStart` injecting
   sections and then this command reprinting them again — see `hooks/scripts/lib/format.js`
   for where those strings come from.
+- The checkpoint cross-check in Step 2.5 exists because `.handoff/checkpoint.json` is
+  often more current than `HANDOFF.md` itself (it's rewritten mechanically on every
+  `PreCompact`/`SessionEnd`, while `HANDOFF.md` only updates when `/kairos` runs) — use it
+  to catch a "Next Step" that's already been completed instead of taking the file's word
+  for it.

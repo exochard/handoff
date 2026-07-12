@@ -72,9 +72,10 @@ test('resolveProjectRoot falls back to cwd when nothing is found within the hop 
   assert.strictEqual(fs.realpathSync(root), fs.realpathSync(dir));
 });
 
-test('handoffPath / checkpointDir / checkpointPath build the expected paths', () => {
+test('handoffPath / handoffArchivePath / checkpointDir / checkpointPath build the expected paths', () => {
   const root = '/abs/project/root';
   assert.strictEqual(paths.handoffPath(root), path.join(root, 'HANDOFF.md'));
+  assert.strictEqual(paths.handoffArchivePath(root), path.join(root, 'HANDOFF-ARCHIVE.md'));
   assert.strictEqual(paths.checkpointDir(root), path.join(root, '.handoff'));
   assert.strictEqual(paths.checkpointPath(root), path.join(root, '.handoff', 'checkpoint.json'));
 });

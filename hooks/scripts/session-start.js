@@ -149,9 +149,12 @@ function renderCappedSection(sections, heading, cap) {
   const raw = findSection(sections, heading);
   if (!raw) return `## ${heading}\n(not found in HANDOFF.md)`;
   if (raw.length <= cap) return `## ${heading}\n${raw}`;
+  // Keep the tail, not the head: entries are appended over time, so the most
+  // recently learned/decided content is at the end — that's what should
+  // survive truncation, not the oldest entries.
   const truncated =
-    raw.slice(0, cap) +
-    `\n\n[...truncated at ${cap} chars — read HANDOFF.md directly for the rest of "${heading}"]`;
+    `[...truncated at ${cap} chars — earliest content cut, most recent ${cap} chars of "${heading}" shown below; read HANDOFF.md directly for the rest]\n\n` +
+    raw.slice(-cap);
   return `## ${heading}\n${truncated}`;
 }
 

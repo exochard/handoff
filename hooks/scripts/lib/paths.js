@@ -59,6 +59,10 @@ function handoffPath(root) {
   return path.join(root, 'HANDOFF.md');
 }
 
+function handoffArchivePath(root) {
+  return path.join(root, 'HANDOFF-ARCHIVE.md');
+}
+
 function checkpointDir(root) {
   return path.join(root, '.handoff');
 }
@@ -70,6 +74,7 @@ function checkpointPath(root) {
 module.exports = {
   resolveProjectRoot,
   handoffPath,
+  handoffArchivePath,
   checkpointDir,
   checkpointPath,
 };

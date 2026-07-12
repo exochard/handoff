@@ -1,44 +1,5 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "hooks": {
-    "UserPromptSubmit": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/user-prompt-submit.js\""
-          }
-        ],
-        "description": "Reset this session's per-turn tool-call ledger at the start of a new user turn",
-        "id": "receipts:user-prompt-submit"
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/post-tool-use.js\""
-          }
-        ],
-        "description": "Append a compact record of each tool call to the session's ledger",
-        "id": "receipts:post-tool-use"
-      }
-    ],
-    "Stop": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/stop.js\""
-          }
-        ],
-        "description": "Cross-check claims in the final turn text against the ledger's tool-call evidence",
-        "id": "receipts:stop"
-      }
-    ]
-  }
+  "_shelved": "Disabled 2026-07-11: the Stop hook's regex claim-detector produced repeated false positives (attributing/quoting/disclaiming text mismatched as first-person assertions) that cost more conversational turns than the checks were worth. Shelved, not deleted — scripts and tests remain in hooks/scripts/ and tests/. Re-enable only after the claim-attribution logic in hooks/scripts/lib/claims.js can distinguish a real first-person assertion from a quote, an attribution to someone else, or an explicit disclaimer.",
+  "hooks": {}
 }

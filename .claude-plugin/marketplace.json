@@ -11,7 +11,7 @@
     {
       "name": "kairos",
       "source": "./",
-      "description": "Push-based, mechanical-first session continuity: section-aware HANDOFF.md digest injection with argument-steered saves, session-scope tracking, automatic checkpointing, and drift detection across Claude Code sessions.",
+      "description": "Push-based, mechanical-first session continuity: argument-steered, section-aware HANDOFF.md digests auto-injected at session start, automatic git-state checkpoints, and drift detection across Claude Code sessions.",
       "version": "1.0.0",
       "license": "MIT",
       "keywords": [
@@ -23,7 +23,7 @@
         "token-savings",
         "checkpoint",
         "drift-detection",
-        "session-scope"
+        "tiered-context"
       ],
       "category": "workflow"
     },

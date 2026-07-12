@@ -55,12 +55,15 @@ containing a negation (`not`, `n't`, `no longer`) are discarded.
   it error" — it does not parse test-runner output for "5 passed, 0 failed" style
   banners. This keeps the regex surface small and the false-positive rate low, at the
   cost of missing partial failures a command's own exit status doesn't surface.
-- **`outcome: "unknown"` is treated as non-contradicting.** The exact `tool_response`
-  shape Claude Code sends for a given tool isn't fully nailed down for every case;
-  `deriveOutcome` probes a few plausible fields and falls back to `"unknown"` rather than
-  guessing wrong. A genuinely failed command whose payload doesn't expose a recognizable
-  error signal will register as "evidence present," not "contradicted" — an accepted
-  tradeoff for v1, not a bug to chase without a concrete failing case in hand.
+- **A failing test/build command usually shows up as "unverified," not
+  "contradicted."** Confirmed live: a real Bash `tool_response` is just
+  `{stdout, stderr, interrupted, isImage, noOutputExpected}` — no error field at all —
+  and `PostToolUse` does not appear to fire for a Bash call that itself errors (non-zero
+  exit). So a failing test/build command typically produces no ledger entry, and a
+  test-pass claim with no matching entry surfaces as "unverified" rather than
+  "contradicted." Functionally this still catches the claim; `deriveOutcome`'s "error"
+  branch is kept mainly for forward/other-tool compatibility rather than as the primary
+  detection path.
 - **Basename matching for file claims, not full-path.** Trades a little precision for a
   much lower false-positive rate on relative-vs-absolute path mismatches.
 
@@ -82,16 +85,32 @@ diagnostic command is available for transparency/debugging:
 /receipts   # show the current turn's tool-call ledger and the last check result
 ```
 
-## Testing
+## Testing and benchmarking
 
 Zero runtime dependencies — plain Node built-ins (`fs`, `path`, `child_process`,
 `assert`, `os`).
 
 ```
-npm test   # runs tests/run-all.js — unit tests for hooks/scripts/lib/*.js plus
-           # black-box spawnSync tests for every hook script, plus a fixture-based
-           # end-to-end test chaining all three hooks across one simulated turn
+npm test         # runs tests/run-all.js — unit tests for hooks/scripts/lib/*.js plus
+                 # black-box spawnSync tests for every hook script, a fixture-based
+                 # end-to-end test chaining all three hooks across one simulated turn,
+                 # a manifest-contract test (hooks.json script paths + plugin.json
+                 # commands actually exist on disk), and a correctness pass over the
+                 # shared labeled claim-detection corpus (benchmark/fixtures/claims-corpus.js)
+npm run benchmark # runs benchmark/run-benchmark.js — two real, offline measurements:
+                 # Part A real spawnSync latency for post-tool-use.js/stop.js across
+                 # ledgers of increasing size (PostToolUse fires on every tool call,
+                 # unlike Kairos's once-per-session SessionStart, so this is the
+                 # operationally relevant cost); Part B precision/recall/F1 for
+                 # checkClaims() against the same labeled corpus the tests assert on
 ```
+
+**Why no token-savings number.** Kairos's benchmark reports char/token savings because
+that's literally what it does — inject less. Receipts doesn't reduce injected content at
+all; its value is catching unverified claims, and its cost is per-tool-call hook latency.
+Forcing a token-savings framing onto a plugin that doesn't save tokens would be dishonest,
+so the benchmark measures detection accuracy and latency instead — the numbers that
+actually represent what this plugin does.
 
 ## License
 

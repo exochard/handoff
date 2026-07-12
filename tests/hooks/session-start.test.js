@@ -278,6 +278,22 @@ test('per-section cap: a single huge always-injected section is truncated with a
   );
 });
 
+test('per-section cap: truncation keeps the newest content, not the oldest', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  // Distinct markers at each end so head-vs-tail truncation is unambiguous —
+  // the earlier 'per-section cap' test uses a uniform 'w' string, which can't
+  // tell the two directions apart.
+  const oldest = '- OLDEST-ENTRY-MARKER — '.padEnd(2000, 'x');
+  const newest = '- NEWEST-ENTRY-MARKER — '.padEnd(2000, 'y');
+  const whatNot = `${oldest}\n${newest}`;
+  writeHandoff(dir, v2Fixture({ whatNotToRetry: whatNot }));
+  const result = run(dir);
+  const ctx = additionalContextOf(result);
+  assert.ok(ctx.includes('NEWEST-ENTRY-MARKER'), 'expected the most recently appended entry to survive truncation');
+  assert.ok(!ctx.includes('OLDEST-ENTRY-MARKER'), 'expected the oldest entry to be the one truncated away');
+});
+
 test('session log: only the last 2 entries are injected regardless of total size', () => {
   const dir = createTempNonGitDir();
   cleanupDirs.push(dir);
@@ -297,6 +313,44 @@ test('session log: only the last 2 entries are injected regardless of total size
   assert.ok(!ctx.includes('Second entry, should be dropped.'));
   assert.ok(!ctx.includes('Third entry, should be dropped.'));
   assert.ok(ctx.includes('showing last 2 of 5 entries'), 'expected a truncation note for the session log');
+});
+
+test('session log: truncation still holds correctly at 20 entries', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  const entries = [];
+  for (let i = 1; i <= 20; i++) {
+    const label = i <= 18 ? 'should be dropped' : 'should be shown';
+    entries.push(`- [2026-06-${String(i).padStart(2, '0')} 09:00] — Entry ${i}, ${label}.`);
+  }
+  writeHandoff(dir, v2Fixture({ sessionLogEntries: entries }));
+  const result = run(dir);
+  const ctx = additionalContextOf(result);
+  assert.ok(ctx.includes('Entry 19, should be shown.'));
+  assert.ok(ctx.includes('Entry 20, should be shown.'));
+  assert.ok(!ctx.includes('should be dropped'));
+  assert.ok(ctx.includes('showing last 2 of 20 entries'), 'expected a truncation note for the session log');
+});
+
+test('session log: an archive pointer line above real entries is not counted as an entry', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  const entries = [
+    '[10 earlier entries moved to HANDOFF-ARCHIVE.md]',
+    '- [2026-06-11 09:00] — First remaining entry, should be dropped.',
+    '- [2026-06-12 09:00] — Second remaining entry, should be shown.',
+    '- [2026-06-13 09:00] — Third remaining entry, should be shown.',
+  ];
+  writeHandoff(dir, v2Fixture({ sessionLogEntries: entries }));
+  const result = run(dir);
+  const ctx = additionalContextOf(result);
+  assert.ok(ctx.includes('Second remaining entry, should be shown.'));
+  assert.ok(ctx.includes('Third remaining entry, should be shown.'));
+  assert.ok(!ctx.includes('First remaining entry, should be dropped.'));
+  assert.ok(
+    ctx.includes('showing last 2 of 3 entries'),
+    'expected the pointer line to be excluded from the entry count'
+  );
 });
 
 test('session log with 2 or fewer entries: no truncation note, both entries present', () => {

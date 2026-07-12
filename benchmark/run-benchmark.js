@@ -359,7 +359,15 @@ function runWorstCaseBenchmark() {
 
 function main() {
   console.log('Kairos injected-context benchmark');
-  console.log('(chars measured directly by spawning the real hook; token counts are chars/4, estimate)\n');
+  console.log('(chars measured directly by spawning the real hook; token counts are chars/4, estimate)');
+  console.log(
+    'DISCLAIMER: every char count and timing number below is real and measured. Token counts ' +
+      'are NOT — chars/4 is a rough approximation. Real Claude tokenization varies by model ' +
+      'version and content type (see e.g. Sonnet 5 vs Sonnet 4.6: ~30% more tokens for the same ' +
+      'text — tokenizers are not stable across model generations). Getting exact figures requires ' +
+      "Anthropic's live count_tokens API (network + billed credits), which this benchmark " +
+      'deliberately does not call, to keep it standalone and runnable offline with zero deps.\n'
+  );
   runFixtureBenchmark();
   runSweepBenchmark();
   runWorstCaseBenchmark();

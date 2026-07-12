@@ -25,21 +25,14 @@ the *start* of a work block, not just the end.
 ## The idea
 
 One file at the project root, `HANDOFF.md`, holds the current state of the work: a small
-frontmatter digest (goal, next step, branch, commit, blocker count, and optionally this
-session's declared scope) on top of the existing prose (Current State, What NOT to Retry,
-Decisions, Open Questions, Session Log). It is **not** committed to git — it's local
-scratch state for you (or whichever agent picks this up next), not documentation for the
-repo.
+frontmatter digest (goal, next step, branch, commit, blocker count) on top of the
+existing prose (Current State, What NOT to Retry, Decisions, Open Questions, Session
+Log). It is **not** committed to git — it's local scratch state for you (or whichever
+agent picks this up next), not documentation for the repo.
 
-- `/kairos-start` opens a work block: declares this session's scope (seeded from the
-  last recorded next step, or your own description), and separately checks in on a
-  durable, project-essence memory entry — what this project actually *is* and why it
-  exists — captured once and revisited, not rewritten every session.
 - `/kairos` writes or updates `HANDOFF.md` from the current session, migrating legacy
   (no-frontmatter) files in place, optionally steered by an argument (`/kairos focus on
-  the auth bug`), and confirms with a short diff summary — not a full reprint. If a
-  session scope was declared, the summary also compares declared scope against what
-  actually got touched.
+  the auth bug`), and confirms with a short diff summary — not a full reprint.
 - `/kairos-resume` reads it back and briefs you — but skips straight to a condensed
   recap (or, if only some sections were withheld this session, just those sections) if
   the digest was already injected automatically.
@@ -101,7 +94,6 @@ the local path, if you want it installable elsewhere.)
 ## Usage
 
 ```
-/kairos-start        # declare this session's scope, check in on the project-essence memory
 /kairos               # save current progress to HANDOFF.md (digest + prose, diff-summary confirm)
                        # optional argument steers what gets emphasized: /kairos focus on X
 /kairos-resume        # explicitly re-read HANDOFF.md and brief (usually automatic, and
@@ -111,7 +103,7 @@ the local path, if you want it installable elsewhere.)
 
 Typical loop:
 
-1. Start a session. Optionally run `/kairos-start` to declare what this session is for.
+1. Start a session.
 2. Work.
 3. Before ending it, run `/kairos`. (You don't have to catch every compaction manually —
    `PreCompact`/`SessionEnd` checkpoint the git state automatically either way.)
@@ -160,11 +152,6 @@ Optional env vars:
   longer describe the branch you're actually on. `SessionStart` and `/kairos-resume`
   both check the frontmatter's recorded branch/commit against reality and say so plainly
   when they disagree, rather than presenting stale state as current.
-- **Session scope is declared, not inferred.** `/kairos-start` writes down what a
-  session is for before work begins; `/kairos`'s save step later compares that
-  declaration against what actually changed, as an honest judgment call rather than a
-  mechanical diff — useful for noticing scope creep in the moment it happens, not weeks
-  later.
 
 ## Testing and benchmarking
 
@@ -178,6 +165,17 @@ npm run benchmark # runs benchmark/run-benchmark.js against small/medium/large
                   # HANDOFF.md fixtures, comparing a flat inject-everything baseline
                   # against section-aware tiered injection with real, measured char counts
 ```
+
+**On the token counts in the benchmark output:** char counts, spawn timing, and the
+determinism check are all real, measured numbers. Token counts are not — they're a
+`chars/4` approximation, clearly labeled as such in every table. Real Claude tokenization
+varies by model version and content type (Anthropic's own migration notes call out, for
+example, Sonnet 5 using ~30% more tokens than Sonnet 4.6 for identical text), so a fixed
+ratio can't be exact. Getting real figures requires Anthropic's live `count_tokens` API
+(network access plus billed credits), which this benchmark deliberately never calls, to
+keep it standalone, offline, and zero-dependency like the rest of the plugin.
+
+
 
 ## License
 

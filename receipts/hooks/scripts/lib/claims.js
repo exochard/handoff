@@ -18,10 +18,16 @@ const TEST_CLAIM_PATTERNS = [
   /\b(tests?|test suite)\b[^.\n]{0,40}\b(pass(?:es|ed|ing)?|succeed(?:s|ed)?|green)\b/i,
   /\ball\s+\d+\s+tests?\s+pass/i,
   /\b0\s+failing\b|no failing tests\b/i,
+  // Generic CI/testing jargon that reliably implies "the tests" even without
+  // the word "test" nearby — kept narrow (exact phrases, not loose synonyms)
+  // to limit false-positive risk.
+  /\ball\s+green\b/i,
+  /\beverything\s+passes?\b/i,
+  /\bno\s+failures?\b/i,
 ];
 
 const BUILD_CLAIM_PATTERNS = [
-  /\b(build|compil(?:e|ation))\b[^.\n]{0,40}\b(succeed(?:s|ed)?|passes?|passed|clean|no errors|works?)\b/i,
+  /\b(build|compil(?:e|es|ation))\b[^.\n]{0,40}\b(succeed(?:s|ed)?|passes?|passed|clean|no errors|without errors|works?)\b/i,
 ];
 
 const FILE_CLAIM_PATTERNS = [

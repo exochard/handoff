@@ -157,5 +157,34 @@ test('checkClaims: multiple independent claims mixed corroborated/uncorroborated
   assert.strictEqual(findings[0].category, 'file');
 });
 
+// --- edge cases: negation stacking, char-window boundary, case, extensions ---
+
+test('detectTestClaim: negation inside the match still excludes even with a second negation word nearby', () => {
+  assert.strictEqual(claims.detectTestClaim('Not that it matters, but the tests do not pass.'), false);
+});
+
+test('detectTestClaim: matches when filler between "tests" and "pass" is exactly at the 40-char window', () => {
+  const withinWindow = `tests${' '.repeat(40)}pass`;
+  assert.strictEqual(claims.detectTestClaim(withinWindow), true);
+});
+
+test('detectTestClaim: does not match when filler exceeds the 40-char window', () => {
+  const beyondWindow = `tests${' '.repeat(41)}pass`;
+  assert.strictEqual(claims.detectTestClaim(beyondWindow), false);
+});
+
+test('detectTestClaim: matches regardless of case', () => {
+  assert.strictEqual(claims.detectTestClaim('ALL TESTS PASS.'), true);
+});
+
+test('detectBuildClaim: matches regardless of case', () => {
+  assert.strictEqual(claims.detectBuildClaim('THE BUILD SUCCEEDS.'), true);
+});
+
+test('detectFileClaims: extracts an uncommon multi-dot extension (.test.jsx)', () => {
+  const files = claims.detectFileClaims('I fixed the bug in Component.test.jsx.');
+  assert.ok(files.includes('Component.test.jsx'), `expected Component.test.jsx in ${JSON.stringify(files)}`);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

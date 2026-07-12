@@ -42,6 +42,22 @@ test('classifyToolCall: Bash with an unrelated command -> category other', () =>
   assert.strictEqual(detail, undefined);
 });
 
+test('classifyToolCall: Bash with a plain "node tests/run-all.js" invocation -> category test', () => {
+  // Regression case: this is this very repo's own test-runner invocation
+  // (no npm/yarn/pnpm wrapper), which receipts originally failed to
+  // recognize and flagged as an unverified claim on itself.
+  const { category, detail } = ledger.classifyToolCall('Bash', { command: 'node tests/run-all.js' });
+  assert.strictEqual(category, 'test');
+  assert.strictEqual(detail, 'node tests/run-all.js');
+});
+
+test('classifyToolCall: "node scripts/latest-report.js" is NOT misclassified as a test command', () => {
+  // Guards the word-boundary in the node-test-runner pattern: "latest"
+  // contains the substring "test" but is not the path segment "test(s)".
+  const { category } = ledger.classifyToolCall('Bash', { command: 'node scripts/latest-report.js' });
+  assert.strictEqual(category, 'other');
+});
+
 test('classifyToolCall: Edit -> category file_write with file_path detail', () => {
   const { category, detail } = ledger.classifyToolCall('Edit', { file_path: 'src/foo.js' });
   assert.strictEqual(category, 'file_write');
@@ -179,6 +195,28 @@ test('different session ids get independent ledger files', () => {
   const b = ledger.readLedger(dir, 'sessB');
   assert.strictEqual(a.entries.length, 1);
   assert.strictEqual(b.entries.length, 0);
+});
+
+test('a few-hundred-entry ledger still reads/writes correctly (correctness at scale)', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  ledger.resetLedger(dir, 'sessBig');
+  for (let i = 0; i < 300; i++) {
+    const isTest = i % 2 === 0;
+    ledger.appendEntry(
+      dir,
+      'sessBig',
+      'Bash',
+      { command: isTest ? 'npm test' : 'ls' },
+      { is_error: false }
+    );
+  }
+  const result = ledger.readLedger(dir, 'sessBig');
+  assert.strictEqual(result.entries.length, 300);
+  assert.strictEqual(result.entries[0].seq, 1);
+  assert.strictEqual(result.entries[299].seq, 300);
+  assert.strictEqual(result.entries[0].category, 'test');
+  assert.strictEqual(result.entries[1].category, 'other');
 });
 
 for (const dir of cleanupDirs) {

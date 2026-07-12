@@ -1,7 +1,7 @@
 {
   "name": "kairos",
   "version": "1.0.0",
-  "description": "Push-based, mechanical-first session continuity for Claude Code: argument-steered, section-aware HANDOFF.md digests auto-injected at session start, session-scope declaration and project-essence memory via /kairos-start, automatic git-state checkpoints around compaction/session-end, and drift detection when the working tree no longer matches what was recorded.",
+  "description": "Push-based, mechanical-first session continuity for Claude Code: argument-steered, section-aware HANDOFF.md digests auto-injected at session start, automatic git-state checkpoints around compaction/session-end, and drift detection when the working tree no longer matches what was recorded.",
   "author": {
     "name": "clochard04",
     "email": "peppecastellos245@icloud.com"
@@ -18,8 +18,7 @@
     "productivity",
     "checkpoint",
     "drift-detection",
-    "tiered-context",
-    "session-scope"
+    "tiered-context"
   ],
   "commands": [
     "./commands/"

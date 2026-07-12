@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Guardrail against the exact failure class hit live in a prior session: a
+ * hooks.json command pointing at a script path that doesn't exist, or a
+ * plugin.json commands directory with a command file missing a
+ * description. Claude Code resolves these paths at plugin-load time — a
+ * typo here is invisible until a live session tries to run the hook/command
+ * and silently fails or falls back to a stale version. This test catches it
+ * mechanically instead of relying on live-session discovery.
+ */
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..', '..');
+const HOOKS_JSON_PATH = path.join(ROOT, 'hooks', 'hooks.json');
+const PLUGIN_JSON_PATH = path.join(ROOT, '.claude-plugin', 'plugin.json');
+
+let passed = 0;
+let failed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log(`  ✓ ${name}`);
+    passed += 1;
+  } catch (err) {
+    console.log(`  ✗ ${name}`);
+    console.log(`      ${err && err.stack ? err.stack : err}`);
+    failed += 1;
+  }
+}
+
+function extractScriptPath(command) {
+  const match = command.match(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)/);
+  return match ? match[1] : null;
+}
+
+function collectHookCommands(hooksJson) {
+  const commands = [];
+  const events = hooksJson.hooks || {};
+  for (const eventName of Object.keys(events)) {
+    for (const matcher of events[eventName]) {
+      for (const hook of matcher.hooks || []) {
+        commands.push({ eventName, id: matcher.id, command: hook.command });
+      }
+    }
+  }
+  return commands;
+}
+
+test('hooks/hooks.json exists and is valid JSON', () => {
+  assert.ok(fs.existsSync(HOOKS_JSON_PATH), `expected ${HOOKS_JSON_PATH} to exist`);
+  JSON.parse(fs.readFileSync(HOOKS_JSON_PATH, 'utf8'));
+});
+
+const hooksJson = JSON.parse(fs.readFileSync(HOOKS_JSON_PATH, 'utf8'));
+const hookCommands = collectHookCommands(hooksJson);
+
+test('hooks.json registers at least one hook, unless deliberately shelved', () => {
+  if (hooksJson._shelved) return;
+  assert.ok(hookCommands.length > 0, 'expected at least one hook to be registered');
+});
+
+for (const { eventName, id, command } of hookCommands) {
+  test(`${eventName} hook "${id}": referenced script file exists on disk`, () => {
+    const scriptPath = extractScriptPath(command);
+    assert.ok(scriptPath, `could not extract a script path from command: ${command}`);
+    const resolved = path.join(ROOT, scriptPath);
+    assert.ok(fs.existsSync(resolved), `expected ${resolved} to exist (from command: ${command})`);
+  });
+}
+
+test('.claude-plugin/plugin.json exists and is valid JSON', () => {
+  assert.ok(fs.existsSync(PLUGIN_JSON_PATH), `expected ${PLUGIN_JSON_PATH} to exist`);
+  JSON.parse(fs.readFileSync(PLUGIN_JSON_PATH, 'utf8'));
+});
+
+const pluginJson = JSON.parse(fs.readFileSync(PLUGIN_JSON_PATH, 'utf8'));
+
+if (Array.isArray(pluginJson.commands)) {
+  for (const commandsDir of pluginJson.commands) {
+    const resolvedDir = path.join(ROOT, commandsDir);
+
+    test(`plugin.json commands entry "${commandsDir}": directory exists`, () => {
+      assert.ok(fs.existsSync(resolvedDir), `expected ${resolvedDir} to exist`);
+      assert.ok(fs.statSync(resolvedDir).isDirectory(), `expected ${resolvedDir} to be a directory`);
+    });
+
+    if (fs.existsSync(resolvedDir) && fs.statSync(resolvedDir).isDirectory()) {
+      const mdFiles = fs.readdirSync(resolvedDir).filter((f) => f.endsWith('.md'));
+
+      test(`plugin.json commands entry "${commandsDir}": contains at least one command file`, () => {
+        assert.ok(mdFiles.length > 0, `expected at least one .md file in ${resolvedDir}`);
+      });
+
+      for (const file of mdFiles) {
+        test(`command file ${file}: has a parseable frontmatter description`, () => {
+          const content = fs.readFileSync(path.join(resolvedDir, file), 'utf8');
+          assert.ok(content.startsWith('---\n'), `expected ${file} to start with a frontmatter block`);
+          const closingIndex = content.indexOf('\n---', 4);
+          assert.ok(closingIndex > 0, `expected ${file}'s frontmatter block to close with ---`);
+          const frontmatter = content.slice(0, closingIndex);
+          assert.ok(
+            /^description:\s*\S/m.test(frontmatter),
+            `expected ${file}'s frontmatter to have a non-empty description field`
+          );
+        });
+      }
+    }
+  }
+}
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed > 0 ? 1 : 0);

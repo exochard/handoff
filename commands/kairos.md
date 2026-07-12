@@ -44,11 +44,13 @@ Use the root of the current git repository (`git rev-parse --show-toplevel`). If
 no git repository, use the current working directory. `HANDOFF.md` always lives there —
 not in a subdirectory, not in `~/.claude/`.
 
-If the project root has a `.git` directory, make sure both `HANDOFF.md` and `.handoff/`
-(the mechanical checkpoint directory this plugin's hooks write to) are excluded from
-version control before writing anything:
+If the project root has a `.git` directory, make sure `HANDOFF.md`, `HANDOFF-ARCHIVE.md`
+(see Step 4's Session Log archiving), and `.handoff/` (the mechanical checkpoint
+directory this plugin's hooks write to) are all excluded from version control before
+writing anything:
 
-- Check `.gitignore` at the project root for lines matching `HANDOFF.md` and `.handoff/`
+- Check `.gitignore` at the project root for lines matching `HANDOFF.md`,
+  `HANDOFF-ARCHIVE.md`, and `.handoff/`
 - Append whichever is missing (create `.gitignore` if it doesn't exist)
 - If `HANDOFF.md` is already tracked by git (`git ls-files --error-unmatch HANDOFF.md`
   succeeds), tell the user it's currently committed and ask whether to `git rm --cached`
@@ -64,9 +66,6 @@ from a blank page:
 - Move the previous "Next Step" into the log once it's been acted on
 - Never silently drop information — if something no longer applies, say so explicitly
   rather than deleting it without a trace
-- If the existing frontmatter already has `session_scope` / `session_started_at` (set by
-  a prior `/kairos-start` this session), carry both forward unchanged into the rewritten
-  file — this command never sets or clears them itself, only `/kairos-start` does
 
 **Migration:** if the existing file has no `---`-delimited frontmatter block at the top
 (a pre-v2 / legacy file — the `SessionStart` hook injects it with an upgrade note in this
@@ -74,6 +73,24 @@ case, so you'll likely have already seen that this session), this run adds one. 
 existing prose section (Goal, Current State, What NOT to Retry, Decisions Made, Open
 Questions / Blockers, Next Step, Session Log) is preserved verbatim under the new
 frontmatter block — migration only *adds* the digest, it never rewrites or drops prose.
+
+**Growth control for "What NOT to Retry" / "Decisions Made":** unlike Session Log, these
+two sections aren't pure history — every entry is meant to stay actionable, so they can't
+just be archived by age. But left unchecked they grow forever, and each is capped at
+`HANDOFF_SECTION_CAP_CHARS` (default 3000) chars on injection — past that cap, the
+*oldest* content in the section is what gets cut from context, not the newest. If either
+section has more than ~12 entries, actively look for entries to consolidate before
+appending a new one:
+- An entry fully superseded by a later, more specific one — merge into the newer entry.
+- An entry now enforced mechanically by a test — shorten it to a one-line pointer at that
+  test instead of full prose (the test is now the source of truth, not the memory of it).
+- An entry that no longer applies because the relevant code was removed.
+Never delete silently: move whatever text you're removing from the live section into
+`HANDOFF-ARCHIVE.md` (same file Session Log entries archive into, see below) verbatim
+under a matching heading, and call it out explicitly in Step 5's diff summary (e.g. "what
+not to retry: consolidated 3 entries into 1, archived originals"). If nothing needs
+consolidating yet, don't force it — this is a threshold-triggered check, not a
+per-session obligation.
 
 ### Step 3: Gather what changed this session
 
@@ -101,6 +118,25 @@ bullets you just wrote under it and put that number in `blockers_count`. This is
 mechanical count of what you just wrote, not a judgment call — do it last, after the
 prose section is final, so the two never disagree.
 
+**Session Log entries**: write the new line as a neutral, factual summary of what
+happened — what was done, decided, or fixed — not as a narrative with momentum or
+urgency framing ("pushed back hard," "agreed to X after much back-and-forth"). A future
+`/kairos-resume` reads this log back as history; keep it factual so it doesn't read as
+evidence of ongoing momentum in a session that hasn't done anything yet.
+
+**Session Log archiving**: after appending this session's entry, count the total entries
+in the Session Log. If there are more than 10, move all but the most recent 10 (oldest
+first, in their existing order — never reorder or reword them) out of `HANDOFF.md` and
+into `HANDOFF-ARCHIVE.md` at the project root, appending them there in the same order
+they appear now (create the file with a one-line header if it doesn't exist yet). Leave a
+pointer line in `HANDOFF.md` immediately above the remaining entries: `[N earlier entries
+moved to HANDOFF-ARCHIVE.md]`. This is a mechanical move — entries are relocated
+verbatim, never summarized or reworded — and keeps `HANDOFF.md` itself from growing
+without bound even though `SessionStart` injection was already capped at 2 entries via
+`SESSION_LOG_MAX_ENTRIES` in `hooks/scripts/session-start.js`. `HANDOFF-ARCHIVE.md` is
+never auto-loaded by any hook; it exists purely so history isn't lost, and is read only
+if someone deliberately opens it.
+
 ### Step 5: Show the user a diff summary and confirm (not a full reprint)
 
 Full-file reprints waste exactly the tokens this plugin exists to save. Instead of
@@ -112,33 +148,20 @@ HANDOFF.md updated at [resolved path] (gitignored, not tracked).
 
   goal: [unchanged | updated]
   current state: [N rows added, M changed, K removed]
-  what not to retry: [+N new entries]
-  decisions made: [+N new entries]
+  what not to retry: [+N new entries] [, M consolidated/archived if the growth-control check fired]
+  decisions made: [+N new entries] [, M consolidated/archived if the growth-control check fired]
   open questions/blockers: [now N, was M]
   next step: [unchanged | updated]
-  session log: [+1 entry]
+  session log: [+1 entry] [, N earlier entries archived if the 10-entry threshold fired]
 
 Does this look accurate? Anything to correct or add?
 ```
-
-**If `session_scope` is present in the frontmatter** (set by an earlier `/kairos-start`
-this session), add one more line to the summary above comparing the declared scope
-against what actually got worked on this run — a judgment call, not a mechanical diff.
-Look at what changed in Current State and Decisions Made this session and honestly assess
-whether it stayed inside the declared scope, drifted, or expanded:
-
-```
-  session scope: declared "[session_scope text]" — [assessment: stayed on scope | also
-    touched X, consider a follow-up session for that | scope shifted to Y partway through]
-```
-
-Skip this line silently if `session_scope` isn't set — most sessions won't have run
-`/kairos-start` first, and that's fine, it's optional.
 
 Wait for confirmation before considering the handoff done. Make edits if requested. If
 the user wants to see the full file, show it — this just isn't the default anymore.
 
 ### Step 6: Offer to promote durable notes to Claude Code's native project memory
+
 
 This step is never automatic or silent — always ask, and only write if the user agrees.
 
@@ -161,11 +184,6 @@ involved; this is a plain `Write`/append from you, the model, same as any other 
 edit). If the user declines or there's nothing durable enough, skip this step silently —
 don't ask again this run.
 
-This is the incremental sibling of `/kairos-start`'s deeper, deliberate project-essence
-capture (its Step 4) — this step is about *this session's* new durable facts; `/kairos-
-start` is about *what the project fundamentally is*, captured once and revisited rather
-than appended to every time.
-
 ---
 
 ## HANDOFF.md Format
@@ -181,8 +199,6 @@ status: in-progress                  # in-progress | blocked | done (information
 goal: [one-line goal, mirrors the Goal section below]
 next_step: [one-line next step, mirrors the Next Step section below]
 blockers_count: [N]                  # mechanical count of bullets under Open Questions/Blockers
-session_scope: [one-line declared scope]   # optional — only present if /kairos-start ran this session
-session_started_at: [ISO date + time]      # optional — only present if /kairos-start ran this session
 ---
 
 # HANDOFF
@@ -248,8 +264,8 @@ section that should be reviewed first.]
 
 ## Session Log
 
-[Reverse-chronological, one line per session. Append a new entry each time /kairos
-runs — never delete prior entries.]
+[Chronological, oldest first. Append a new entry at the end each time /kairos runs —
+never delete or reorder prior entries.]
 
 - [YYYY-MM-DD HH:MM] — [one-line summary of what happened this session]
 ```
@@ -260,20 +276,16 @@ runs — never delete prior entries.]
 
 - One file, one project — do not create dated copies. History lives in the "Session Log"
   section, not in the filename.
-- `HANDOFF.md` and `.handoff/` are always gitignored by this command (see Step 1). They
-  are personal/mechanical working state, not documentation for the repo — they can go
-  stale, reference abandoned branches, or contain half-formed thinking that isn't meant
-  for a shared history.
+- `HANDOFF.md`, `HANDOFF-ARCHIVE.md`, and `.handoff/` are always gitignored by this
+  command (see Step 1). They are personal/mechanical working state, not documentation for
+  the repo — they can go stale, reference abandoned branches, or contain half-formed
+  thinking that isn't meant for a shared history.
 - The frontmatter digest is what `SessionStart` injects on every new session. The prose
   body is injected section-by-section: Goal, What NOT to Retry, and Next Step always
   come along (capped per-section); Current State, Decisions Made, and Open Questions /
   Blockers only come along if the whole body is small enough — keep `goal` and
   `next_step` genuinely one line each regardless, since those two are read every single
   time, even when the rest of the body isn't.
-- `session_scope` / `session_started_at` are written by `/kairos-start`, not by this
-  command — `/kairos` only ever carries them forward unchanged (Step 2) and, if present,
-  compares them against actual work in its Step 5 summary. Running `/kairos-start` again
-  mid-session resets them.
 - `.handoff/checkpoint.json` is a separate, purely mechanical file this plugin's
   `PreCompact`/`SessionEnd` hooks maintain automatically (zero LLM judgment, git state
   only). Do not hand-edit it and don't treat it as a substitute for this command — it

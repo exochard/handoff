@@ -21,11 +21,15 @@ const SCHEMA_VERSION = 1;
 
 const TEST_COMMAND_PATTERNS = [
   /\bnpm\s+(?:run\s+)?test\b/i,
-  /\byarn\s+test\b/i,
-  /\bpnpm\s+test\b/i,
+  /\byarn\s+(?:run\s+)?test\b/i,
+  /\bpnpm\s+(?:run\s+)?test\b/i,
+  /\bbun\s+(?:run\s+)?test\b/i,
+  /\bdeno\s+test\b/i,
   /\bpytest\b/i,
   /\bpy\.test\b/i,
   /\bpython3?\s+-m\s+pytest\b/i,
+  /\bpython3?\s+manage\.py\s+test\b/i,
+  /\btox\b/i,
   /\bjest\b/i,
   /\bvitest\b/i,
   /\bgo\s+test\b/i,
@@ -36,12 +40,21 @@ const TEST_COMMAND_PATTERNS = [
   /\brspec\b/i,
   /\bphpunit\b/i,
   /\brake\s+test\b/i,
+  // Monorepo task runners — "turbo run test" / "turbo test", "nx test <proj>" / "nx run proj:test".
+  /\bturbo\s+(?:run\s+)?test\b/i,
+  /\bnx\s+(?:run\s+\S+:)?test\b/i,
+  // Generic "node <path containing a test/tests path segment>.js" — covers
+  // zero-dependency custom test runners (e.g. this very repo's own
+  // `node tests/run-all.js`) that don't go through npm/yarn/pnpm test.
+  // \btests?\b requires a word boundary so "latest-report.js" doesn't match.
+  /\bnode\s+\S*\btests?\b\S*\.js\b/i,
 ];
 
 const BUILD_COMMAND_PATTERNS = [
   /\bnpm\s+run\s+build\b/i,
-  /\byarn\s+build\b/i,
-  /\bpnpm\s+build\b/i,
+  /\byarn\s+(?:run\s+)?build\b/i,
+  /\bpnpm\s+(?:run\s+)?build\b/i,
+  /\bbun\s+(?:run\s+)?build\b/i,
   /\bmake\b/i,
   /\bcargo\s+build\b/i,
   /\bgo\s+build\b/i,
@@ -52,6 +65,8 @@ const BUILD_COMMAND_PATTERNS = [
   /\bgradle\w*\s+build\b/i,
   /\bdotnet\s+build\b/i,
   /\bcmake\s+--build\b/i,
+  /\bturbo\s+(?:run\s+)?build\b/i,
+  /\bnx\s+(?:run\s+\S+:)?build\b/i,
 ];
 
 function matchesAny(patterns, text) {
@@ -93,10 +108,18 @@ function classifyToolCall(toolName, toolInput) {
 
 /**
  * Best-effort tri-state outcome from a PostToolUse tool_response payload.
- * The exact shape Claude Code sends isn't nailed down for every tool, so
- * this probes a few plausible candidate fields and always falls back to
- * "unknown" rather than guessing wrong — "unknown" is treated the same as
- * "evidence present, not contradicted" by the claim checker.
+ *
+ * Empirically confirmed live: a real Bash tool_response is
+ * {stdout, stderr, interrupted, isImage, noOutputExpected} — no is_error/
+ * isError/error field at all. More notably, PostToolUse does not appear to
+ * fire at all for a Bash call that itself errors (non-zero exit, the kind
+ * surfaced to the model as `<error>Exit code N</error>`) — a failing test
+ * or build command simply produces no ledger entry, rather than an entry
+ * with outcome "error". So in practice the "error" branch below mainly
+ * exists for forward/other-tool compatibility; it's the *absence* of an
+ * entry (checkClaims' "unverified" path, not "contradicted") that catches
+ * most real command failures. "unknown" is treated the same as "evidence
+ * present, not contradicted" by the claim checker.
  */
 function deriveOutcome(toolResponse) {
   if (!toolResponse || typeof toolResponse !== 'object') return 'unknown';
