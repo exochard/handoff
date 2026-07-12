@@ -93,7 +93,7 @@ why) — installing it is safe but currently inert.
 From within Claude Code:
 
 ```
-/plugin marketplace add clochard04/handoff
+/plugin marketplace add https://github.com/clochard04/handoff
 /plugin install kairos@handoff
 ```
 
@@ -103,9 +103,9 @@ directory's absolute path instead of the GitHub shorthand.)
 ## Usage
 
 ```
-/kairos               # save current progress to HANDOFF.md (digest + prose, diff-summary confirm)
+/kairos                # save current progress to HANDOFF.md (digest + prose, diff-summary confirm)
                        # optional argument steers what gets emphasized: /kairos focus on X
-/kairos-resume        # explicitly re-read HANDOFF.md and brief (usually automatic, and
+/kairos-resume         # explicitly re-read HANDOFF.md and brief (usually automatic, and
                        # condensed — or scoped to just what was withheld — if SessionStart
                        # already injected the digest)
 ```
@@ -168,7 +168,7 @@ Zero runtime dependencies — the whole plugin is plain Node built-ins (`fs`, `p
 `child_process`, `assert`, `os`). `package.json` exists purely for the two scripts below.
 
 ```
-npm test         # runs tests/run-all.js — unit tests for hooks/scripts/lib/*.js
+npm test          # runs tests/run-all.js — unit tests for hooks/scripts/lib/*.js
                   # plus black-box spawnSync tests for every hook script
 npm run benchmark # runs benchmark/run-benchmark.js against small/medium/large
                   # HANDOFF.md fixtures, comparing a flat inject-everything baseline
