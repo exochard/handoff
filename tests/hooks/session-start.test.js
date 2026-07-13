@@ -49,12 +49,18 @@ function commit(dir, message) {
 
 function run(dir, { source = 'startup', stdinOverride, env } = {}) {
   const input = stdinOverride !== undefined ? stdinOverride : JSON.stringify({ cwd: dir, source });
+  // Default to disabling the post-commit hook install side effect: this file
+  // predates that feature and asserts exact additionalContext content, which
+  // a one-time install announcement would otherwise prepend to every test
+  // that happens to run in a real (createTempGitRepo()) git repo. Tests that
+  // specifically exercise the install behavior override this back via `env`.
+  const mergedEnv = { ...process.env, HANDOFF_DISABLE_POST_COMMIT_HOOK: '1', ...(env || {}) };
   return spawnSync('node', [SCRIPT], {
     cwd: dir,
     input,
     encoding: 'utf8',
     timeout: 10000,
-    env: env ? { ...process.env, ...env } : process.env,
+    env: mergedEnv,
   });
 }
 
@@ -520,6 +526,88 @@ test('empty HANDOFF.md file: exits 0 with no payload', () => {
   const result = run(dir);
   assert.strictEqual(result.status, 0);
   assert.strictEqual((result.stdout || '').trim(), '');
+});
+
+test('stale/nonexistent cwd: exits 0 with no payload (stdout stays reserved for JSON)', () => {
+  const realDir = createTempNonGitDir(); // must be real so spawnSync can actually spawn in it
+  cleanupDirs.push(realDir);
+  const staleCwd = path.join(realDir, 'renamed-away');
+
+  const result = spawnSync('node', [SCRIPT], {
+    cwd: realDir,
+    input: JSON.stringify({ cwd: staleCwd, source: 'startup' }),
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+
+  assert.strictEqual(result.status, 0);
+  assert.strictEqual((result.stdout || '').trim(), '');
+});
+
+// --- post-commit hook install side effect ---
+// These are the only tests in this file that re-enable the hook install
+// (everything else defaults to HANDOFF_DISABLE_POST_COMMIT_HOOK via run()'s
+// own default, set above, so this feature can't interfere with the many
+// pre-existing content assertions elsewhere in this file).
+
+const POST_COMMIT_SCRIPT_PATH = path.join(
+  __dirname, '..', '..', 'hooks', 'scripts', 'post-commit-staleness.js'
+);
+const HOOK_MARKER_START = '# >>> kairos:post-commit-staleness >>>';
+
+function installedHookPath(dir) {
+  return path.join(dir, '.git', 'hooks', 'post-commit');
+}
+
+test('post-commit hook: first run in a git repo installs it with the right embedded path', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+
+  const result = run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  assert.strictEqual(result.status, 0);
+
+  const hookContent = fs.readFileSync(installedHookPath(dir), 'utf8');
+  assert.ok(hookContent.includes(HOOK_MARKER_START));
+  assert.ok(hookContent.includes(POST_COMMIT_SCRIPT_PATH));
+});
+
+test('post-commit hook: second run is idempotent (file unchanged)', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+
+  run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  const before = fs.readFileSync(installedHookPath(dir), 'utf8');
+
+  run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  const after = fs.readFileSync(installedHookPath(dir), 'utf8');
+
+  assert.strictEqual(after, before);
+});
+
+test('post-commit hook: a foreign pre-seeded hook survives untouched', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  const hooksDir = path.join(dir, '.git', 'hooks');
+  fs.mkdirSync(hooksDir, { recursive: true });
+  const foreignContent = '#!/bin/sh\necho "not kairos"\n';
+  fs.writeFileSync(installedHookPath(dir), foreignContent, 'utf8');
+
+  run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+
+  assert.strictEqual(fs.readFileSync(installedHookPath(dir), 'utf8'), foreignContent);
+});
+
+test('post-commit hook: one-time install announcement appears on run 1, not on run 2', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+
+  const first = run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  const firstCtx = additionalContextOf(first) || '';
+  assert.ok(firstCtx.includes('Installed a post-commit git hook'));
+
+  const second = run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  const secondCtx = additionalContextOf(second) || '';
+  assert.ok(!secondCtx.includes('Installed a post-commit git hook'));
 });
 
 for (const dir of cleanupDirs) {

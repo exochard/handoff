@@ -59,6 +59,15 @@ function main() {
 
   const root = resolveProjectRoot(cwd);
 
+  if (root === null) {
+    process.stdout.write(
+      `[kairos] Session-end checkpoint skipped: cwd "${cwd}" no longer exists on disk ` +
+        '(the project directory may have been renamed or removed during this session). ' +
+        'No checkpoint was written; run /kairos from the new location once you notice.\n'
+    );
+    process.exit(0);
+  }
+
   if (!isGitRepo(root)) {
     process.exit(0);
   }

@@ -113,6 +113,24 @@ test('malformed stdin does not crash and still exits 0', () => {
   assert.strictEqual(result.status, 0);
 });
 
+test('stale/nonexistent cwd: skipped with a diagnostic, no crash, no checkpoint written', () => {
+  const realDir = createTempNonGitDir(); // must be real so spawnSync can actually spawn in it
+  cleanupDirs.push(realDir);
+  const staleCwd = path.join(realDir, 'renamed-away');
+
+  const result = spawnSync('node', [SCRIPT], {
+    cwd: realDir,
+    input: JSON.stringify({ cwd: staleCwd }),
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+
+  assert.strictEqual(result.status, 0);
+  assert.ok(result.stdout.includes('skipped'));
+  assert.ok(result.stdout.includes(staleCwd));
+  assert.strictEqual(fs.existsSync(path.join(realDir, '.handoff')), false);
+});
+
 for (const dir of cleanupDirs) {
   cleanup(dir);
 }

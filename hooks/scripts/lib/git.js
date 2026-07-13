@@ -90,6 +90,13 @@ function commitsAhead(cwd, fromSha) {
   return Number.isFinite(n) ? n : null;
 }
 
+function coreHooksPath(cwd) {
+  const out = run(cwd, ['config', '--get', 'core.hooksPath']);
+  if (out === null) return null;
+  const trimmed = out.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 module.exports = {
   isGitRepo,
   currentBranch,
@@ -98,5 +105,6 @@ module.exports = {
   diffStat,
   changedFiles,
   commitsAhead,
+  coreHooksPath,
   MAX_CHANGED_FILES_DEFAULT,
 };

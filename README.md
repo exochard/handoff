@@ -46,6 +46,9 @@ agent picks this up next), not documentation for the repo.
   judgment) git-state checkpoint to `.handoff/checkpoint.json` — not a reminder anyone
   has to act on, an actual safety net that's there whether or not you remembered to run
   `/kairos`.
+- A plain `git` `post-commit` hook (installed automatically, local to your clone,
+  never committed) nudges you in the terminal if `HANDOFF.md` falls behind `HEAD` — the
+  one check here that runs independent of any Claude Code session being open at all.
 
 ## Pillars
 
@@ -130,6 +133,15 @@ Optional env vars:
   injected in full instead of withheld.
 - `HANDOFF_SECTION_CAP_CHARS` (default `3000` chars) — the per-section cap on Goal, What
   NOT to Retry, and Next Step, the three sections injected regardless of total file size.
+- `HANDOFF_POST_COMMIT_STALE_COMMITS` (default `3`) — how many commits `HANDOFF.md`/
+  `.handoff/checkpoint.json` can fall behind `HEAD` before the post-commit hook (see
+  below) nudges you.
+- `HANDOFF_POST_COMMIT_STALE_HOURS` (default `24`) — how long the recorded state can go
+  unrefreshed, elapsed-time-wise, before the same nudge fires (either threshold alone is
+  enough to trigger it).
+- `HANDOFF_DISABLE_POST_COMMIT_HOOK` (unset by default) — set to any non-empty value to
+  stop `SessionStart` from installing or maintaining the post-commit hook at all, and
+  leave any hook already installed exactly as it is.
 
 ## Design notes
 
@@ -161,6 +173,16 @@ Optional env vars:
   longer describe the branch you're actually on. `SessionStart` and `/kairos-resume`
   both check the frontmatter's recorded branch/commit against reality and say so plainly
   when they disagree, rather than presenting stale state as current.
+- **Staleness detection independent of any session being open.** Every check above only
+  runs *inside* a live Claude Code session — nothing catches `HANDOFF.md` going stale if
+  no session reopens to notice. `SessionStart` also installs (idempotently, and only
+  into a project's own local `.git/hooks/post-commit` — never committed, never touching
+  a repo that already has its own hook or a custom `core.hooksPath`) a plain git
+  `post-commit` hook: zero LLM calls, it just compares the recorded commit/timestamp
+  against `HEAD` on every real commit and prints a one-line terminal nudge past either
+  threshold. The first time it actually installs in a given project, `SessionStart` says
+  so once via the injected digest; every session after that, silent. See the env vars
+  above to tune or disable it.
 
 ## Testing and benchmarking
 

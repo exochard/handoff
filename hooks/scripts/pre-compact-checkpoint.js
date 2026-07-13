@@ -62,6 +62,15 @@ function main() {
 
   const root = resolveProjectRoot(cwd);
 
+  if (root === null) {
+    process.stdout.write(
+      `[kairos] Pre-compaction checkpoint skipped: cwd "${cwd}" no longer exists on disk ` +
+        '(the project directory may have been renamed or removed during this session). ' +
+        'No checkpoint was written.\n'
+    );
+    process.exit(0);
+  }
+
   if (!isGitRepo(root)) {
     // No git state to checkpoint; true no-op, don't create .handoff/.
     process.exit(0);

@@ -42,11 +42,13 @@
  */
 
 const fs = require('fs');
+const path = require('path');
 
 const { resolveProjectRoot, handoffPath, checkpointPath } = require('./lib/paths.js');
 const { isGitRepo, currentBranch, currentCommitSha, commitsAhead } = require('./lib/git.js');
 const { parseFrontmatter } = require('./lib/frontmatter.js');
 const { parseSections } = require('./lib/sections.js');
+const { ensurePostCommitHook } = require('./lib/hook-install.js');
 const {
   MARKER_FULL,
   MARKER_PARTIAL,
@@ -105,6 +107,25 @@ function emit(additionalContext) {
     },
   });
   process.stdout.write(payload);
+}
+
+// Set at most once per run, right after resolving root, if this is the very
+// first time the post-commit staleness hook gets installed in this project.
+// Every exit point after that uses finish() (not a bare process.exit(0) or a
+// standalone emit()) so the one-time disclosure surfaces even down paths
+// that would otherwise produce zero stdout (no HANDOFF.md yet, empty file,
+// etc.) — see lib/hook-install.js for what's actually being installed.
+let pendingHookAnnouncement = null;
+
+function finish(additionalContext) {
+  let finalContext = additionalContext || null;
+  if (pendingHookAnnouncement) {
+    finalContext = finalContext
+      ? `${pendingHookAnnouncement}\n\n${finalContext}`
+      : pendingHookAnnouncement;
+  }
+  if (finalContext) emit(finalContext);
+  process.exit(0);
 }
 
 function computeDrift(root, digest) {
@@ -199,6 +220,33 @@ function main() {
   }
 
   const root = resolveProjectRoot(cwd);
+  if (root === null) {
+    // cwd itself doesn't exist (e.g. the project directory was renamed or
+    // removed between when this cwd was captured and when this hook fired).
+    // Nothing to resolve against; exit silently rather than fabricate a
+    // digest for an unresolvable root. Stdout is reserved for the emit()
+    // JSON payload elsewhere in this file, so no diagnostic is printed here
+    // (unlike the checkpoint hooks, which are plain fire-and-forget stdout).
+    process.exit(0);
+  }
+
+  try {
+    const hookResult = ensurePostCommitHook(root, path.join(__dirname, 'post-commit-staleness.js'));
+    if (hookResult && hookResult.firstInstall) {
+      pendingHookAnnouncement =
+        '[kairos] Installed a post-commit git hook in this project ' +
+        '(.git/hooks/post-commit) that nudges you in the terminal if HANDOFF.md ' +
+        'falls behind HEAD, independent of any Claude Code session. Local to this ' +
+        'clone only (never committed), and safe: it skips any repo that already ' +
+        'has its own post-commit hook or a custom core.hooksPath. Tune or disable ' +
+        'via HANDOFF_POST_COMMIT_STALE_COMMITS / HANDOFF_POST_COMMIT_STALE_HOURS / ' +
+        'HANDOFF_DISABLE_POST_COMMIT_HOOK — see README.md. This message shows once, ' +
+        'the first time it installs.';
+    }
+  } catch {
+    // Never let hook installation or its announcement break session start.
+  }
+
   const filePath = handoffPath(root);
 
   if (!fs.existsSync(filePath)) {
@@ -215,21 +263,21 @@ function main() {
             'stretch against it:',
           formatCompactCheckpointBlock(checkpoint),
         ];
-        emit(sections.join('\n'));
+        finish(sections.join('\n'));
       }
     }
-    process.exit(0);
+    finish();
   }
 
   let content;
   try {
     content = fs.readFileSync(filePath, 'utf8');
   } catch {
-    process.exit(0);
+    finish();
   }
 
   if (!content || !content.trim()) {
-    process.exit(0);
+    finish();
   }
 
   const onDiskChars = content.length;
@@ -258,8 +306,7 @@ function main() {
     const withoutSavings = sections.join('\n');
     sections.push('');
     sections.push(formatSavingsLine(withoutSavings.length, onDiskChars));
-    emit(sections.join('\n'));
-    process.exit(0);
+    finish(sections.join('\n'));
   }
 
   // --- v2 digest path ---
@@ -321,13 +368,12 @@ function main() {
   sections.push('');
   sections.push(formatSavingsLine(withoutSavings.length, onDiskChars));
 
-  emit(sections.join('\n'));
-  process.exit(0);
+  finish(sections.join('\n'));
 }
 
 try {
   main();
 } catch {
   // Never break session start on an unexpected error.
-  process.exit(0);
+  finish();
 }

@@ -46,6 +46,17 @@ function walkUpForHandoff(startDir) {
 }
 
 function resolveProjectRoot(cwd) {
+  // Distinguish "cwd is valid but isn't a git repo / has no HANDOFF.md up the
+  // tree" (legitimate no-op, falls through to returning cwd as-is) from "cwd
+  // itself doesn't exist on disk" (e.g. the project directory was renamed or
+  // removed after this cwd string was captured, mid-session) — the latter
+  // must not silently collapse into the former. Every git/fs call below
+  // fails the same way (empty/false/null) for both cases, which previously
+  // made a stale-cwd session go permanently silent (no checkpoint, no error)
+  // for the rest of that session, indistinguishable from "nothing to do
+  // here." Returning null lets callers tell the difference and say so.
+  if (!fs.existsSync(cwd)) return null;
+
   const gitRoot = gitTopLevel(cwd);
   if (gitRoot) return gitRoot;
 

@@ -74,23 +74,34 @@ existing prose section (Goal, Current State, What NOT to Retry, Decisions Made, 
 Questions / Blockers, Next Step, Session Log) is preserved verbatim under the new
 frontmatter block — migration only *adds* the digest, it never rewrites or drops prose.
 
-**Growth control for "What NOT to Retry" / "Decisions Made":** unlike Session Log, these
-two sections aren't pure history — every entry is meant to stay actionable, so they can't
-just be archived by age. But left unchecked they grow forever, and each is capped at
-`HANDOFF_SECTION_CAP_CHARS` (default 3000) chars on injection — past that cap, the
-*oldest* content in the section is what gets cut from context, not the newest. If either
-section has more than ~12 entries, actively look for entries to consolidate before
-appending a new one:
-- An entry fully superseded by a later, more specific one — merge into the newer entry.
-- An entry now enforced mechanically by a test — shorten it to a one-line pointer at that
-  test instead of full prose (the test is now the source of truth, not the memory of it).
+**Format for "What NOT to Retry" / "Decisions Made": one line per entry, two only if
+truly necessary.** `- **[approach/decision]** — [reason, one clause]. [pointer to a
+test/file/commit if one exists, instead of restating detail that lives there]`. Full
+paragraphs with historical narrative ("caught only because...", multi-sentence
+justification) are exactly the token cost this file exists to avoid — if the entry needs
+that much explanation, the explanation belongs in a commit message or a code comment, and
+this line should just point at it. Research backing this (ADR practice, 2026 agent-memory
+literature, shift-handoff conventions) converges on the same rule: short, structured,
+scannable, point-to-detail rather than inline-the-detail.
+
+**Hard cap for "What NOT to Retry" / "Decisions Made": 8 entries each, enforced
+mechanically, not a suggestion.** Before finalizing Step 4, count the bullets in each
+section with `grep -c`/`awk` (same discipline as `blockers_count`). If adding a new entry
+would put either section over 8, you MUST consolidate/shorten/archive existing ones
+*first* until it fits — this is a gate, not a "look for it around 12" heuristic. Ways to
+free up room, in order of preference:
+- An entry now durably captured elsewhere (a committed `CLAUDE.md` rule, a README design
+  note, a test that enforces it) — remove it from `HANDOFF.md` entirely; the durable
+  home is the source of truth now, this file doesn't need a second copy.
+- Two entries about the same underlying lesson — merge into one line covering both.
+- An entry now enforced mechanically by a test — shorten to a one-line pointer at that
+  test.
 - An entry that no longer applies because the relevant code was removed.
 Never delete silently: move whatever text you're removing from the live section into
 `HANDOFF-ARCHIVE.md` (same file Session Log entries archive into, see below) verbatim
-under a matching heading, and call it out explicitly in Step 5's diff summary (e.g. "what
-not to retry: consolidated 3 entries into 1, archived originals"). If nothing needs
-consolidating yet, don't force it — this is a threshold-triggered check, not a
-per-session obligation.
+under a matching heading, and call it out explicitly in Step 5's diff summary. Recount
+after to confirm both sections are actually ≤8 before writing — don't trust the count you
+had in mind while editing.
 
 ### Step 3: Gather what changed this session
 
@@ -106,23 +117,34 @@ per-session obligation.
 - If `$ARGUMENTS` was given, keep it in mind while gathering — it decides what gets the
   most detail in Step 4, not just what gets mentioned
 
-### Step 4: Write the file
+### Step 4: Update the file with targeted edits, not a full rewrite
 
-Overwrite `HANDOFF.md` with the template below: a frontmatter digest block, then the
-existing prose sections. Every prose section must be filled in honestly — write "Nothing
-yet" or "N/A" rather than skipping a section. An incomplete handoff is worse than an
-honest empty one, because it reads as confidently wrong instead of visibly missing.
+**Use `Edit`, not `Write`, by default.** Regenerating the entire file every run — all of
+"What NOT to Retry," all of "Decisions Made," every Session Log entry — to change a few
+lines is exactly the token cost this plugin exists to eliminate on the *read* side; doing
+it on the *write* side every single session defeats the point. Instead: replace the
+frontmatter's changed lines (`last_updated`, `branch`, `commit_sha`, `next_step`,
+`blockers_count`, `status`) individually, append the new Session Log entry, add/edit only
+the specific bullets that changed. Every prose section must still be filled in honestly —
+"Nothing yet" / "N/A" rather than skipped — but that means editing the placeholder text
+in place, not regenerating the whole document around it.
 
-**`blockers_count`**: after writing the "Open Questions / Blockers" section, count the
-bullets you just wrote under it and put that number in `blockers_count`. This is a
-mechanical count of what you just wrote, not a judgment call — do it last, after the
-prose section is final, so the two never disagree.
+**Full `Write` is the exception, not the default** — only when: the file doesn't exist
+yet, it's a legacy (no-frontmatter) file being migrated, or literally every section
+changed this session (rare). If you do fall back to a full `Write`, that's worth a beat
+of self-check: are you doing it because it's genuinely warranted, or because targeted
+edits felt like more effort in the moment?
 
-**Session Log entries**: write the new line as a neutral, factual summary of what
-happened — what was done, decided, or fixed — not as a narrative with momentum or
-urgency framing ("pushed back hard," "agreed to X after much back-and-forth"). A future
-`/kairos-resume` reads this log back as history; keep it factual so it doesn't read as
-evidence of ongoing momentum in a session that hasn't done anything yet.
+**`blockers_count`**: after editing the "Open Questions / Blockers" section, count the
+bullets with `grep -c`/`awk` and put that number in `blockers_count`. Mechanical count of
+what's actually there, not a judgment call — recount after editing, don't trust a number
+carried over from earlier in the turn.
+
+**Session Log entries: one line, two only if truly necessary** — same terseness rule as
+"What NOT to Retry"/"Decisions Made." What was done/decided/fixed, in one clause, no
+momentum or urgency framing ("pushed back hard," "agreed to X after much
+back-and-forth"). A future `/kairos-resume` reads this back as history; a one-line factual
+entry costs less to write and to inject than a paragraph, and reads just as clearly.
 
 **Session Log archiving**: after appending this session's entry, count the total entries
 in the Session Log. If there are more than 10, move all but the most recent 10 (oldest
@@ -227,9 +249,10 @@ with zero memory of this project can understand the objective.]
 
 [The single most valuable section. Every approach that was tried and failed, with the
 exact reason. Without this, the next session will burn tokens re-discovering the same
-dead end.]
+dead end. HARD CAP: 8 entries. One line each — point at a test/file/commit for detail
+rather than inlining it.]
 
-- **[approach]** — failed because: [exact reason / error]
+- **[approach]** — failed because: [reason, one clause]. [pointer if applicable]
 
 If nothing failed: "No failed approaches yet."
 
@@ -237,9 +260,11 @@ If nothing failed: "No failed approaches yet."
 
 ## Decisions Made
 
-[Choices and tradeoffs already settled, so the next session doesn't relitigate them.]
+[Choices and tradeoffs already settled, so the next session doesn't relitigate them.
+HARD CAP: 8 entries. One line each — if it's a durable architectural pillar, it likely
+belongs in README.md/CLAUDE.md instead of here.]
 
-- **[decision]** — reason: [why, over what alternative]
+- **[decision]** — reason: [why, one clause]
 
 If none: "No major decisions made yet."
 
@@ -265,7 +290,7 @@ section that should be reviewed first.]
 ## Session Log
 
 [Chronological, oldest first. Append a new entry at the end each time /kairos runs —
-never delete or reorder prior entries.]
+never delete or reorder prior entries. One line each, two only if truly necessary.]
 
 - [YYYY-MM-DD HH:MM] — [one-line summary of what happened this session]
 ```
@@ -291,4 +316,9 @@ never delete or reorder prior entries.]
   only). Do not hand-edit it and don't treat it as a substitute for this command — it
   exists to correct for what a lossy auto-summary might lose after compaction, not to
   replace a real handoff.
+- `SessionStart` also installs (idempotently, once per project, local to that clone
+  only — never committed) a plain `git` `post-commit` hook that nudges the terminal if
+  `HANDOFF.md`/`.handoff/checkpoint.json` falls behind `HEAD`, independent of any Claude
+  Code session being open. This command doesn't install or manage that hook itself; see
+  README.md for the env vars that tune or disable it.
 - Do not include secrets, credentials, or tokens in HANDOFF.md.

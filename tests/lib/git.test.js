@@ -174,6 +174,27 @@ test('commitsAhead returns null when fromSha is falsy', () => {
   assert.strictEqual(git.commitsAhead(dir, ''), null);
 });
 
+// --- coreHooksPath ---
+
+test('coreHooksPath is null when unset', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  assert.strictEqual(git.coreHooksPath(dir), null);
+});
+
+test('coreHooksPath returns the configured value when set', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  execFileSync('git', ['config', 'core.hooksPath', '.husky'], { cwd: dir, stdio: 'ignore' });
+  assert.strictEqual(git.coreHooksPath(dir), '.husky');
+});
+
+test('coreHooksPath is null outside a git repo', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  assert.strictEqual(git.coreHooksPath(dir), null);
+});
+
 for (const dir of cleanupDirs) {
   cleanup(dir);
 }

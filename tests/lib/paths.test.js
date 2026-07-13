@@ -72,6 +72,14 @@ test('resolveProjectRoot falls back to cwd when nothing is found within the hop 
   assert.strictEqual(fs.realpathSync(root), fs.realpathSync(dir));
 });
 
+test('resolveProjectRoot returns null when cwd does not exist on disk', () => {
+  const parent = createTempNonGitDir();
+  cleanupDirs.push(parent);
+  const missing = path.join(parent, 'renamed-away');
+  const root = paths.resolveProjectRoot(missing);
+  assert.strictEqual(root, null);
+});
+
 test('handoffPath / handoffArchivePath / checkpointDir / checkpointPath build the expected paths', () => {
   const root = '/abs/project/root';
   assert.strictEqual(paths.handoffPath(root), path.join(root, 'HANDOFF.md'));
