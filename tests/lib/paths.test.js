@@ -80,10 +80,9 @@ test('resolveProjectRoot returns null when cwd does not exist on disk', () => {
   assert.strictEqual(root, null);
 });
 
-test('handoffPath / handoffArchivePath / checkpointDir / checkpointPath build the expected paths', () => {
+test('handoffPath / checkpointDir / checkpointPath build the expected paths', () => {
   const root = '/abs/project/root';
   assert.strictEqual(paths.handoffPath(root), path.join(root, 'HANDOFF.md'));
-  assert.strictEqual(paths.handoffArchivePath(root), path.join(root, 'HANDOFF-ARCHIVE.md'));
   assert.strictEqual(paths.checkpointDir(root), path.join(root, '.handoff'));
   assert.strictEqual(paths.checkpointPath(root), path.join(root, '.handoff', 'checkpoint.json'));
 });

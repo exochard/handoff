@@ -338,11 +338,11 @@ test('session log: truncation still holds correctly at 20 entries', () => {
   assert.ok(ctx.includes('showing last 2 of 20 entries'), 'expected a truncation note for the session log');
 });
 
-test('session log: an archive pointer line above real entries is not counted as an entry', () => {
+test('session log: a removed-entries pointer line above real entries is not counted as an entry', () => {
   const dir = createTempNonGitDir();
   cleanupDirs.push(dir);
   const entries = [
-    '[10 earlier entries moved to HANDOFF-ARCHIVE.md]',
+    '[10 earlier entries removed]',
     '- [2026-06-11 09:00] — First remaining entry, should be dropped.',
     '- [2026-06-12 09:00] — Second remaining entry, should be shown.',
     '- [2026-06-13 09:00] — Third remaining entry, should be shown.',

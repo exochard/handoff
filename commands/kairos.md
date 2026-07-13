@@ -44,13 +44,11 @@ Use the root of the current git repository (`git rev-parse --show-toplevel`). If
 no git repository, use the current working directory. `HANDOFF.md` always lives there —
 not in a subdirectory, not in `~/.claude/`.
 
-If the project root has a `.git` directory, make sure `HANDOFF.md`, `HANDOFF-ARCHIVE.md`
-(see Step 4's Session Log archiving), and `.handoff/` (the mechanical checkpoint
-directory this plugin's hooks write to) are all excluded from version control before
-writing anything:
+If the project root has a `.git` directory, make sure `HANDOFF.md` and `.handoff/` (the
+mechanical checkpoint directory this plugin's hooks write to) are both excluded from
+version control before writing anything:
 
-- Check `.gitignore` at the project root for lines matching `HANDOFF.md`,
-  `HANDOFF-ARCHIVE.md`, and `.handoff/`
+- Check `.gitignore` at the project root for lines matching `HANDOFF.md` and `.handoff/`
 - Append whichever is missing (create `.gitignore` if it doesn't exist)
 - If `HANDOFF.md` is already tracked by git (`git ls-files --error-unmatch HANDOFF.md`
   succeeds), tell the user it's currently committed and ask whether to `git rm --cached`
@@ -97,11 +95,14 @@ free up room, in order of preference:
 - An entry now enforced mechanically by a test — shorten to a one-line pointer at that
   test.
 - An entry that no longer applies because the relevant code was removed.
-Never delete silently: move whatever text you're removing from the live section into
-`HANDOFF-ARCHIVE.md` (same file Session Log entries archive into, see below) verbatim
-under a matching heading, and call it out explicitly in Step 5's diff summary. Recount
-after to confirm both sections are actually ≤8 before writing — don't trust the count you
-had in mind while editing.
+There is no archive file to move removed entries into — an ever-appended "archive" just
+relocates the unbounded-growth problem instead of solving it (and if *that* file also
+needs capping, the chain never actually terminates). Deleted means deleted; name what
+was removed and why in Step 5's diff summary so it's not silent, but don't keep a second
+copy anywhere. Anything that turns out to matter long-term should go through Step 6
+(persistent project memory) or a committed file (`CLAUDE.md`/`README.md`) — not a
+growing scratch file no hook even reads. Recount after to confirm both sections are
+actually ≤8 before writing — don't trust the count you had in mind while editing.
 
 ### Step 3: Gather what changed this session
 
@@ -146,18 +147,15 @@ momentum or urgency framing ("pushed back hard," "agreed to X after much
 back-and-forth"). A future `/kairos-resume` reads this back as history; a one-line factual
 entry costs less to write and to inject than a paragraph, and reads just as clearly.
 
-**Session Log archiving**: after appending this session's entry, count the total entries
-in the Session Log. If there are more than 10, move all but the most recent 10 (oldest
-first, in their existing order — never reorder or reword them) out of `HANDOFF.md` and
-into `HANDOFF-ARCHIVE.md` at the project root, appending them there in the same order
-they appear now (create the file with a one-line header if it doesn't exist yet). Leave a
-pointer line in `HANDOFF.md` immediately above the remaining entries: `[N earlier entries
-moved to HANDOFF-ARCHIVE.md]`. This is a mechanical move — entries are relocated
-verbatim, never summarized or reworded — and keeps `HANDOFF.md` itself from growing
-without bound even though `SessionStart` injection was already capped at 2 entries via
-`SESSION_LOG_MAX_ENTRIES` in `hooks/scripts/session-start.js`. `HANDOFF-ARCHIVE.md` is
-never auto-loaded by any hook; it exists purely so history isn't lost, and is read only
-if someone deliberately opens it.
+**Session Log pruning**: after appending this session's entry, count the total entries.
+If there are more than 10, delete all but the most recent 10 (oldest first) — not moved
+anywhere, genuinely gone. Leave a pointer line immediately above the remaining entries:
+`[N earlier entries removed]`. `SessionStart` injection was already capped at the last 2
+entries regardless (`SESSION_LOG_MAX_ENTRIES` in `hooks/scripts/session-start.js`), so
+entries past the live 10-entry cap were never being read automatically anyway — deleting
+them loses nothing that was actually in use. If a past entry matters enough to survive
+longer, it belongs in `CLAUDE.md`, a commit message, or persistent memory (Step 6), not
+in an ever-growing log file kept "just in case."
 
 ### Step 5: Show the user a diff summary and confirm (not a full reprint)
 
@@ -170,11 +168,11 @@ HANDOFF.md updated at [resolved path] (gitignored, not tracked).
 
   goal: [unchanged | updated]
   current state: [N rows added, M changed, K removed]
-  what not to retry: [+N new entries] [, M consolidated/archived if the growth-control check fired]
-  decisions made: [+N new entries] [, M consolidated/archived if the growth-control check fired]
+  what not to retry: [+N new entries] [, M consolidated/removed if the cap was hit]
+  decisions made: [+N new entries] [, M consolidated/removed if the cap was hit]
   open questions/blockers: [now N, was M]
   next step: [unchanged | updated]
-  session log: [+1 entry] [, N earlier entries archived if the 10-entry threshold fired]
+  session log: [+1 entry] [, N earlier entries removed if the 10-entry threshold fired]
 
 Does this look accurate? Anything to correct or add?
 ```
@@ -301,10 +299,12 @@ never delete or reorder prior entries. One line each, two only if truly necessar
 
 - One file, one project — do not create dated copies. History lives in the "Session Log"
   section, not in the filename.
-- `HANDOFF.md`, `HANDOFF-ARCHIVE.md`, and `.handoff/` are always gitignored by this
-  command (see Step 1). They are personal/mechanical working state, not documentation for
-  the repo — they can go stale, reference abandoned branches, or contain half-formed
-  thinking that isn't meant for a shared history.
+- `HANDOFF.md` and `.handoff/` are always gitignored by this command (see Step 1). They
+  are personal/mechanical working state, not documentation for the repo — they can go
+  stale, reference abandoned branches, or contain half-formed thinking that isn't meant
+  for a shared history. There is deliberately no archive file: content removed from
+  `HANDOFF.md` is genuinely deleted (named in the diff summary at the time), not
+  relocated to a second file that just inherits the same unbounded-growth problem.
 - The frontmatter digest is what `SessionStart` injects on every new session. The prose
   body is injected section-by-section: Goal, What NOT to Retry, and Next Step always
   come along (capped per-section); Current State, Decisions Made, and Open Questions /
