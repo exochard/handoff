@@ -13,7 +13,7 @@ hosted in the same marketplace (see root `README.md`'s "Relationship to receipts
 - `SessionStart` hook auto-injects the digest every session; Goal, What NOT to Retry,
   and Next Step always ride along regardless of file size, the bulkier sections only
   under `HANDOFF_BODY_INJECT_THRESHOLD`, and Session Log is capped to its last 2 entries
-  with older entries archived verbatim to `HANDOFF-ARCHIVE.md` past a 10-entry threshold.
+  (see `kairos 1.0.0 — 2026-07-13` below for how over-cap content is handled now).
 - `/kairos` (save/update) and `/kairos-resume` (explicit re-briefing) commands, both
   argument-steerable and diff-summary-confirmed rather than full-reprint.
 - Mechanical, zero-LLM git-state checkpoints written by `PreCompact`/`SessionEnd` hooks
@@ -39,6 +39,29 @@ hosted in the same marketplace (see root `README.md`'s "Relationship to receipts
 - `/kairos-start` and its `session_scope`/`session_started_at` fields — added and
   removed in the same stretch of work without a single session using it in between;
   premature surface ahead of validated need.
+
+## kairos 1.0.0 — 2026-07-13
+
+### Changed
+- `commands/kairos.md`: hard 8-entry caps on "What NOT to Retry"/"Decisions Made" (was a
+  soft ~12 heuristic), one-line-per-entry format, and `Edit`-based updates by default
+  instead of a full file rewrite every run — cuts `/kairos`'s own write cost.
+- Content pruned past a section's cap (Session Log >10, What NOT to Retry/Decisions
+  Made >8) is now genuinely deleted and named in `/kairos`'s diff summary at the time,
+  not relocated to an archive file. An append-only `HANDOFF-ARCHIVE.md` was tried first
+  and removed same-day: capping its size doesn't fix unbounded growth, it just relocates
+  the same problem to a second file. Persistent project memory and committed files
+  (`CLAUDE.md`/`README.md`) remain the only paths for anything that needs to survive
+  long-term.
+- `resolveProjectRoot` now returns `null` for a nonexistent cwd instead of silently
+  treating it as a valid root, so a mid-session directory rename no longer makes
+  `SessionEnd`/`PreCompact` checkpoints fail silently.
+
+### Added
+- Plain git `post-commit` hook (`hooks/scripts/post-commit-staleness.js`), installed
+  idempotently by `SessionStart` via `lib/hook-install.js`, that nudges the terminal when
+  `HANDOFF.md`/`.handoff/checkpoint.json` falls behind `HEAD` — independent of any Claude
+  Code session being open. Validated live cross-repo.
 
 ## receipts 0.1.0 — 2026-07-11
 
