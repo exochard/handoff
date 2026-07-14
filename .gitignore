@@ -1,7 +1,6 @@
 # Kairos plugin's own local/mechanical state — never tracked (see commands/kairos.md
 # Step 1, and README.md's "Gitignored by design" note).
 HANDOFF.md
-HANDOFF-ARCHIVE.md
 .handoff/
 
 # Receipts plugin's own local/mechanical state — never tracked.
