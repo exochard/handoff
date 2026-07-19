@@ -3,14 +3,14 @@
 
 /**
  * Text builders for what session-start.js injects as additionalContext,
- * plus the marker-string contract with commands/kairos-resume.md.
+ * plus the marker-string contract with commands/handoff-resume.md.
  *
  * CROSS-FILE CONTRACT: the three MARKER_* constants below must appear
- * verbatim (character-for-character) in commands/kairos-resume.md's
+ * verbatim (character-for-character) in commands/handoff-resume.md's
  * Step 0 detection logic, since a markdown command can't require() this
  * module. tests/hooks/resume-marker-contract.test.js greps that file for
  * these exact exported strings — if you change a marker here, update
- * commands/kairos-resume.md's Step 0 in the same change or that test
+ * commands/handoff-resume.md's Step 0 in the same change or that test
  * will fail.
  *
  * The `[handoff:session-start]` prefix on every marker is deliberately left
@@ -104,7 +104,7 @@ function formatWithheldSections(headings, filePath) {
   if (!Array.isArray(headings) || headings.length === 0) return '';
   return (
     `Not shown this run (body over the injection threshold): ${headings.join(', ')}. ` +
-    `Read ${filePath} directly or run /kairos-resume for a structured briefing of just ` +
+    `Read ${filePath} directly or run /handoff-resume for a structured briefing of just ` +
     'those sections.'
   );
 }

@@ -5,7 +5,7 @@
  * Path resolution shared by all handoff hook scripts.
  *
  * resolveProjectRoot prefers `git rev-parse --show-toplevel` (matches how
- * /kairos itself resolves the project root) and only falls back to a
+ * /handoff itself resolves the project root) and only falls back to a
  * bounded parent-walk looking for HANDOFF.md when the cwd isn't inside a
  * git repo (or git isn't on PATH).
  */

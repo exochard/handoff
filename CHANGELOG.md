@@ -96,3 +96,18 @@ hosted in the same marketplace (see root `README.md`'s "Relationship to receipts
   `/plugin install kairos@handoff` and `/plugin install receipts@handoff`. kairos remains
   the primary plugin; receipts remains secondary, linked, and not the start of a broader
   plugin family (no third plugin is planned).
+- **Plugin renamed `kairos` → `handoff`** (supersedes the "kairos remains the primary
+  plugin" call directly above): kairos was born as a standalone plugin, but it's now
+  part of a wider plugin family (alongside `caveman`, `delegate`, and others) where
+  consistent, plain-English naming across the family outweighs this repo's own prior
+  three-way-collision concern — the marketplace and its primary plugin sharing a name
+  (`handoff`/`handoff`) reads fine in the `/plugin install name@marketplace` syntax.
+  Commands renamed `/kairos` → `/handoff`, `/kairos-resume` → `/handoff-resume`
+  (`commands/kairos.md`/`kairos-resume.md` → `commands/handoff.md`/`handoff-resume.md`).
+  User-facing `[kairos]` stdout prefixes (post-commit nudge, checkpoint hooks) renamed to
+  `[handoff]` to match. Left deliberately unrenamed: `hooks/hooks.json`'s hook `id` fields
+  (`kairos:session-start` etc.) and `lib/hook-install.js`'s git-hook marker
+  (`kairos:post-commit-staleness`) — these are internal idempotency keys with no code
+  depending on them matching the product name (see `lib/format.js`'s header comment for
+  the precedent), and renaming the git-hook marker specifically would stop already-installed
+  hooks from being recognized as "ours" on the next self-heal.

@@ -116,25 +116,27 @@ if (Array.isArray(pluginJson.commands)) {
   }
 }
 
-// Regression guard: marketplace.json's kairos entry drifted out of sync with
+// Regression guard: marketplace.json's handoff entry drifted out of sync with
 // plugin.json/README.md after /kairos-start and its session-scope fields were
 // removed — this catches that specific class of "manifest still describes a
-// removed feature" drift going forward.
+// removed feature" drift going forward. (The plugin itself was renamed
+// kairos -> handoff for family-wide naming coherence; this guard's target
+// entry was renamed to match.)
 test('.claude-plugin/marketplace.json exists and is valid JSON', () => {
   assert.ok(fs.existsSync(MARKETPLACE_JSON_PATH), `expected ${MARKETPLACE_JSON_PATH} to exist`);
   JSON.parse(fs.readFileSync(MARKETPLACE_JSON_PATH, 'utf8'));
 });
 
 const marketplaceJson = JSON.parse(fs.readFileSync(MARKETPLACE_JSON_PATH, 'utf8'));
-const kairosEntry = (marketplaceJson.plugins || []).find((p) => p.name === 'kairos');
+const handoffEntry = (marketplaceJson.plugins || []).find((p) => p.name === 'handoff');
 
-test('marketplace.json kairos entry exists', () => {
-  assert.ok(kairosEntry, 'expected a "kairos" entry in marketplace.json plugins[]');
+test('marketplace.json handoff entry exists', () => {
+  assert.ok(handoffEntry, 'expected a "handoff" entry in marketplace.json plugins[]');
 });
 
-test('marketplace.json kairos entry does not reference removed session-scope/kairos-start features', () => {
-  const serialized = JSON.stringify(kairosEntry);
-  assert.ok(!/session-scope|session_scope|kairos-start/.test(serialized), `marketplace.json kairos entry still references a removed feature: ${serialized}`);
+test('marketplace.json handoff entry does not reference removed session-scope/kairos-start features', () => {
+  const serialized = JSON.stringify(handoffEntry);
+  assert.ok(!/session-scope|session_scope|kairos-start/.test(serialized), `marketplace.json handoff entry still references a removed feature: ${serialized}`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

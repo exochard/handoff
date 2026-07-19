@@ -67,14 +67,14 @@ test('git repo: writes .handoff/checkpoint.json with written_by "session-end"', 
   assert.strictEqual(checkpoint.written_by, 'session-end');
 });
 
-test('advisory stdout line suggests running /kairos', () => {
+test('advisory stdout line suggests running /handoff', () => {
   const dir = createTempGitRepo();
   cleanupDirs.push(dir);
   fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
   commit(dir, 'initial');
 
   const result = run(SESSION_END_SCRIPT, dir);
-  assert.ok(result.stdout.includes('/kairos'));
+  assert.ok(result.stdout.includes('/handoff'));
 });
 
 test('malformed stdin does not crash and still exits 0', () => {

@@ -3,7 +3,7 @@ description: Write or update HANDOFF.md at the project root so a future session 
 argument-hint: "[optional: what to focus this handoff on]"
 ---
 
-# Kairos Command
+# Handoff Command
 
 Capture the state of this work into `HANDOFF.md` at the project root. This file is the
 single source of truth for "where things stand" — it lives next to the code and is
@@ -23,7 +23,7 @@ to git. Step 1 below ensures both are gitignored.
 `$ARGUMENTS` — if non-empty, treat it as explicit steering for this handoff: prioritize
 whatever it names when writing Goal, Next Step, and the emphasis inside Current State,
 and mention deprioritized topics only briefly rather than at equal weight with everything
-else that happened this session. Example: `/kairos focus on the auth bug, mention the
+else that happened this session. Example: `/handoff focus on the auth bug, mention the
 refactor only in passing`. If `$ARGUMENTS` is empty (the default when no argument is
 passed), proceed exactly as described below — no special-casing needed.
 
@@ -32,7 +32,7 @@ passed), proceed exactly as described below — no special-casing needed.
 - Before ending a session, especially if the work is unfinished
 - Right before you expect a context compaction (a mechanical checkpoint is written
   automatically by this plugin's `PreCompact` hook regardless, but a narrative
-  `/kairos` captures judgment a checkpoint can't)
+  `/handoff` captures judgment a checkpoint can't)
 - After solving something non-obvious that a future session shouldn't have to rediscover
 - Any time you're about to hand this work to a teammate, another agent, or your future self
 
@@ -144,7 +144,7 @@ carried over from earlier in the turn.
 **Session Log entries: one line, two only if truly necessary** — same terseness rule as
 "What NOT to Retry"/"Decisions Made." What was done/decided/fixed, in one clause, no
 momentum or urgency framing ("pushed back hard," "agreed to X after much
-back-and-forth"). A future `/kairos-resume` reads this back as history; a one-line factual
+back-and-forth"). A future `/handoff-resume` reads this back as history; a one-line factual
 entry costs less to write and to inject than a paragraph, and reads just as clearly.
 
 **Session Log pruning**: after appending this session's entry, count the total entries.
@@ -287,7 +287,7 @@ section that should be reviewed first.]
 
 ## Session Log
 
-[Chronological, oldest first. Append a new entry at the end each time /kairos runs —
+[Chronological, oldest first. Append a new entry at the end each time /handoff runs —
 never delete or reorder prior entries. One line each, two only if truly necessary.]
 
 - [YYYY-MM-DD HH:MM] — [one-line summary of what happened this session]

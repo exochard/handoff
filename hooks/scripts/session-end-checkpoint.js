@@ -8,9 +8,9 @@
  * current .handoff/checkpoint.json — there is no history, by design: exactly
  * one current truth, not an accumulating log.
  *
- * Also suggests running /kairos for a narrative capture — a checkpoint is
+ * Also suggests running /handoff for a narrative capture — a checkpoint is
  * mechanical git-state only, not a substitute for the judgment-driven
- * HANDOFF.md write that /kairos does.
+ * HANDOFF.md write that /handoff does.
  *
  * True no-op (no directory even created) when the project isn't a git
  * repo. Always exits 0 — must never break session end.
@@ -61,9 +61,9 @@ function main() {
 
   if (root === null) {
     process.stdout.write(
-      `[kairos] Session-end checkpoint skipped: cwd "${cwd}" no longer exists on disk ` +
+      `[handoff] Session-end checkpoint skipped: cwd "${cwd}" no longer exists on disk ` +
         '(the project directory may have been renamed or removed during this session). ' +
-        'No checkpoint was written; run /kairos from the new location once you notice.\n'
+        'No checkpoint was written; run /handoff from the new location once you notice.\n'
     );
     process.exit(0);
   }
@@ -89,11 +89,11 @@ function main() {
   writeCheckpointAtomic(root, checkpoint);
 
   process.stdout.write(
-    `[kairos] Session-end checkpoint written to ${checkpointPath(root)} ` +
+    `[handoff] Session-end checkpoint written to ${checkpointPath(root)} ` +
       `(branch: ${checkpoint.git.branch || 'N/A'}, ` +
       `commit: ${checkpoint.git.commit_sha ? checkpoint.git.commit_sha.slice(0, 8) : 'N/A'}, ` +
       `dirty: ${checkpoint.git.dirty ? 'yes' : 'no'}). ` +
-      'If you plan to continue this work later, run /kairos for a full narrative capture ' +
+      'If you plan to continue this work later, run /handoff for a full narrative capture ' +
       '(this checkpoint is mechanical git state only, not a substitute).\n'
   );
   process.exit(0);

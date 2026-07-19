@@ -1,13 +1,14 @@
-# Kairos
+# Handoff
 
 A Claude Code plugin for carrying project progress across sessions without burning
 tokens re-deriving context every time you start fresh. Section-aware, mechanical-first,
 and verifies its own state instead of trusting it blindly.
 
-*(Note: the file this plugin reads and writes is still called `HANDOFF.md` — a
-deliberately tool-agnostic, self-explanatory name, like `README.md`. An unfamiliar reader
-who stumbles on it in a project immediately understands what it is; that's worth more
-than matching the plugin's own name.)*
+*(Note: the file this plugin reads and writes is `HANDOFF.md` — a deliberately
+tool-agnostic, self-explanatory name, like `README.md`. An unfamiliar reader who
+stumbles on it in a project immediately understands what it is. The plugin itself was
+renamed to match, for naming coherence across the wider plugin family it now lives
+alongside.)*
 
 ## The problem
 
@@ -18,7 +19,7 @@ already tried and failed, re-deciding things that were already decided. That's w
 tokens on every restart. An early version of this plugin fixed the *first* restart but
 was blunt about it: a file either fit entirely under context or it didn't, and past a
 certain size the single most valuable section — "What NOT to Retry" — disappeared behind
-a generic "go read it yourself" pointer, right along with everything else. Kairos fixes
+a generic "go read it yourself" pointer, right along with everything else. Handoff fixes
 that by tiering per-section instead of all-or-nothing, and adds a second entry point for
 the *start* of a work block, not just the end.
 
@@ -30,10 +31,10 @@ existing prose (Current State, What NOT to Retry, Decisions, Open Questions, Ses
 Log). It is **not** committed to git — it's local scratch state for you (or whichever
 agent picks this up next), not documentation for the repo.
 
-- `/kairos` writes or updates `HANDOFF.md` from the current session, migrating legacy
-  (no-frontmatter) files in place, optionally steered by an argument (`/kairos focus on
+- `/handoff` writes or updates `HANDOFF.md` from the current session, migrating legacy
+  (no-frontmatter) files in place, optionally steered by an argument (`/handoff focus on
   the auth bug`), and confirms with a short diff summary — not a full reprint.
-- `/kairos-resume` reads it back and briefs you — but skips straight to a condensed
+- `/handoff-resume` reads it back and briefs you — but skips straight to a condensed
   recap (or, if only some sections were withheld this session, just those sections) if
   the digest was already injected automatically.
 - A `SessionStart` hook auto-injects the frontmatter digest every session and tiers the
@@ -45,7 +46,7 @@ agent picks this up next), not documentation for the repo.
 - `PreCompact` and `SessionEnd` hooks write a small, purely mechanical (zero LLM
   judgment) git-state checkpoint to `.handoff/checkpoint.json` — not a reminder anyone
   has to act on, an actual safety net that's there whether or not you remembered to run
-  `/kairos`.
+  `/handoff`.
 - A plain `git` `post-commit` hook (installed automatically, local to your clone,
   never committed) nudges you in the terminal if `HANDOFF.md` falls behind `HEAD` — the
   one check here that runs independent of any Claude Code session being open at all.
@@ -57,9 +58,9 @@ agent picks this up next), not documentation for the repo.
 - **Mechanical-first.** The checkpoint that survives compaction is written by a hook
   running plain `git` commands, not an LLM summarizing "what happened" — zero cost, zero
   hallucination risk, and it fires whether or not the session was well-behaved enough to
-  run `/kairos` first.
+  run `/handoff` first.
 - **Verification over trust.** The frontmatter records a branch and commit SHA; every
-  session start (and every manual `/kairos-resume`) actually checks them against the
+  session start (and every manual `/handoff-resume`) actually checks them against the
   real working tree instead of assuming a `HANDOFF.md` written an hour — or a week — ago
   still describes reality.
 - **Section-aware, not all-or-nothing.** Injection tiers by section, not by file size
@@ -73,7 +74,7 @@ agent picks this up next), not documentation for the repo.
 
 ### How this differs from broader session/memory tooling
 
-If your environment already has broader session-management tooling installed, Kairos is
+If your environment already has broader session-management tooling installed, Handoff is
 not trying to replace that breadth. It's scoped narrowly to two things — continuity
 across restarts, and cost hygiene around what gets re-injected — and takes a specific,
 opinionated stance on each: push over pull (you don't invoke something to get briefed,
@@ -85,8 +86,8 @@ file instead of a fragmented set of stores. Use both if useful — a project-sco
 ## Relationship to receipts
 
 This repo's marketplace also hosts [`receipts`](receipts/README.md), a secondary plugin
-linked to Kairos — same marketplace, same philosophy (push not pull, mechanical-first,
-verification over trust), but an independent, optional install. Kairos is the primary
+linked to Handoff — same marketplace, same philosophy (push not pull, mechanical-first,
+verification over trust), but an independent, optional install. Handoff is the primary
 product here; receipts is not a step toward a broader family of plugins, and there's no
 plan to add a third. As of this writing receipts' hooks are shelved (see its README for
 why) — installing it is safe but currently inert.
@@ -97,7 +98,7 @@ From within Claude Code:
 
 ```
 /plugin marketplace add https://github.com/clochard04/handoff
-/plugin install kairos@handoff
+/plugin install handoff@handoff
 ```
 
 (If you're developing against a local clone instead, point `marketplace add` at that
@@ -106,9 +107,9 @@ directory's absolute path instead of the GitHub shorthand.)
 ## Usage
 
 ```
-/kairos                # save current progress to HANDOFF.md (digest + prose, diff-summary confirm)
-                       # optional argument steers what gets emphasized: /kairos focus on X
-/kairos-resume         # explicitly re-read HANDOFF.md and brief (usually automatic, and
+/handoff                # save current progress to HANDOFF.md (digest + prose, diff-summary confirm)
+                       # optional argument steers what gets emphasized: /handoff focus on X
+/handoff-resume         # explicitly re-read HANDOFF.md and brief (usually automatic, and
                        # condensed — or scoped to just what was withheld — if SessionStart
                        # already injected the digest)
 ```
@@ -117,7 +118,7 @@ Typical loop:
 
 1. Start a session.
 2. Work.
-3. Before ending it, run `/kairos`. (You don't have to catch every compaction manually —
+3. Before ending it, run `/handoff`. (You don't have to catch every compaction manually —
    `PreCompact`/`SessionEnd` checkpoint the git state automatically either way.)
 4. Start a new session in the same project. The digest is auto-injected immediately;
    the always-valuable sections (Goal, What NOT to Retry, Next Step) come with it
@@ -148,19 +149,19 @@ Optional env vars:
 - **One file per project, not dated snapshots.** History lives in the "Session Log"
   section inside `HANDOFF.md`, not in a folder of timestamped files. There's one current
   truth, and it gets updated in place.
-- **Gitignored by design.** `/kairos` adds both `HANDOFF.md` and `.handoff/` to
+- **Gitignored by design.** `/handoff` adds both `HANDOFF.md` and `.handoff/` to
   `.gitignore` the first time it runs in a repo. They're meant to be honest,
   sometimes-messy working/mechanical state — not something that should show up in PR
   diffs or a shared commit history.
 - **No LLM calls inside hooks.** Every hook script here is plain Node reading files and
   running `git` — no model calls, zero added latency or cost, and nothing that can
   hallucinate. Writing a good narrative handoff still requires judgment; that's left to
-  the model in the live conversation via `/kairos`, never automated in the background.
+  the model in the live conversation via `/handoff`, never automated in the background.
 - **"What NOT to Retry" is the single most valuable prose section.** A next session
   burns the most tokens re-attempting dead ends. Naming them explicitly, with the exact
   failure reason, is what actually saves cost — more than any other section in the
   template, which is why it's one of the three sections injected regardless of file size.
-  `/kairos` also offers (never silently) to promote genuinely durable entries from this
+  `/handoff` also offers (never silently) to promote genuinely durable entries from this
   section into Claude Code's own per-project memory, for the ones worth surviving longer
   than the next `HANDOFF.md` rewrite.
 - **Section-aware tiering, not all-or-nothing.** The frontmatter digest and three
@@ -170,7 +171,7 @@ Optional env vars:
   last 2 entries since it's append-only and strictly historical. `npm run benchmark`
   measures the real char/token savings this produces, fixture by fixture.
 - **Drift detection, not blind trust.** A `HANDOFF.md` written last Tuesday might no
-  longer describe the branch you're actually on. `SessionStart` and `/kairos-resume`
+  longer describe the branch you're actually on. `SessionStart` and `/handoff-resume`
   both check the frontmatter's recorded branch/commit against reality and say so plainly
   when they disagree, rather than presenting stale state as current.
 - **Staleness detection independent of any session being open.** Every check above only
@@ -210,10 +211,10 @@ keep it standalone, offline, and zero-dependency like the rest of the plugin.
 
 ## Versioning
 
-Kairos is `1.0.0`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
+Handoff is `1.0.0`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
 and `package.json` — all three must agree. See `CHANGELOG.md` for release history.
 `receipts` versions independently (currently `0.1.0`) since it's a separate, secondary
-plugin, not a lockstep component of Kairos.
+plugin, not a lockstep component of Handoff.
 
 ## License
 

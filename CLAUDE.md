@@ -3,13 +3,13 @@
 Project-level rules for working in this repo (the `handoff` marketplace, hosting the
 Kairos and receipts plugins).
 Unlike `HANDOFF.md` — which is local, gitignored, session-scratch state that gets
-overwritten every `/kairos` run — this file is committed and persistent. Put rules here
+overwritten every `/handoff` run — this file is committed and persistent. Put rules here
 that need to survive a `HANDOFF.md` rewrite, not session narrative.
 
 ## Scope discipline
 
 Kairos's core continuity mechanism (tiered `HANDOFF.md` digest, `SessionStart` injection,
-`/kairos` / `/kairos-resume`, mechanical checkpoints) has only recently gotten real
+`/handoff` / `/handoff-resume`, mechanical checkpoints) has only recently gotten real
 session-over-session use. A prior stretch of work added a second command surface
 (`/kairos-start`) and a second plugin (`receipts`) before the first addition had been
 exercised live even once — both had to be walked back.

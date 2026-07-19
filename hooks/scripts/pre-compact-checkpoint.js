@@ -64,7 +64,7 @@ function main() {
 
   if (root === null) {
     process.stdout.write(
-      `[kairos] Pre-compaction checkpoint skipped: cwd "${cwd}" no longer exists on disk ` +
+      `[handoff] Pre-compaction checkpoint skipped: cwd "${cwd}" no longer exists on disk ` +
         '(the project directory may have been renamed or removed during this session). ' +
         'No checkpoint was written.\n'
     );
@@ -93,7 +93,7 @@ function main() {
   writeCheckpointAtomic(root, checkpoint);
 
   process.stdout.write(
-    `[kairos] Pre-compaction checkpoint written to ${checkpointPath(root)} ` +
+    `[handoff] Pre-compaction checkpoint written to ${checkpointPath(root)} ` +
       `(branch: ${checkpoint.git.branch || 'N/A'}, ` +
       `commit: ${checkpoint.git.commit_sha ? checkpoint.git.commit_sha.slice(0, 8) : 'N/A'}, ` +
       `dirty: ${checkpoint.git.dirty ? 'yes' : 'no'}).\n`

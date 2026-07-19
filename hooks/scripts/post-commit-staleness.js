@@ -118,8 +118,8 @@ function main() {
   }
 
   process.stdout.write(
-    `[kairos] HANDOFF.md may be stale: ${parts.join('; ')}. ` +
-      'Run /kairos or /kairos-resume next session to refresh it.\n'
+    `[handoff] HANDOFF.md may be stale: ${parts.join('; ')}. ` +
+      'Run /handoff or /handoff-resume next session to refresh it.\n'
   );
   process.exit(0);
 }

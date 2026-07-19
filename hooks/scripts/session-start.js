@@ -23,11 +23,11 @@
  *      only if the total body is under HANDOFF_BODY_INJECT_THRESHOLD chars
  *      (default 6000, same env var and default as before); otherwise they
  *      are withheld and named explicitly, with a pointer to the file or
- *      /kairos-resume. Session Log is injected as only its last 2 entries
+ *      /handoff-resume. Session Log is injected as only its last 2 entries
  *      regardless of body size, since it's append-only and strictly
  *      historical — old entries are cheaply available by reading the file.
  *      Whichever marker fires is the literal first line of the injected
- *      context — commands/kairos-resume.md's Step 0 depends on seeing that
+ *      context — commands/handoff-resume.md's Step 0 depends on seeing that
  *      exact string to decide whether to give a condensed recap, surface
  *      only the withheld sections, or fall back to a full re-briefing. See
  *      lib/format.js for the marker constants.
@@ -234,7 +234,7 @@ function main() {
     const hookResult = ensurePostCommitHook(root, path.join(__dirname, 'post-commit-staleness.js'));
     if (hookResult && hookResult.firstInstall) {
       pendingHookAnnouncement =
-        '[kairos] Installed a post-commit git hook in this project ' +
+        '[handoff] Installed a post-commit git hook in this project ' +
         '(.git/hooks/post-commit) that nudges you in the terminal if HANDOFF.md ' +
         'falls behind HEAD, independent of any Claude Code session. Local to this ' +
         'clone only (never committed), and safe: it skips any repo that already ' +
@@ -296,7 +296,7 @@ function main() {
       '',
       `HANDOFF.md was found at ${filePath} but does not have a v2 digest frontmatter ` +
         'block (either a pre-v2 file, or a parse failure). Treating it as legacy ' +
-        'content and injecting it in full below. Run /kairos to upgrade it to the ' +
+        'content and injecting it in full below. Run /handoff to upgrade it to the ' +
         'current format (all existing prose is preserved, never dropped).',
       '',
       '--- HANDOFF.md ---',

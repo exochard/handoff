@@ -71,7 +71,7 @@ function additionalContextOf(result) {
 }
 
 // Builds a full v2 HANDOFF.md with every standard section present, in the
-// same order/shape as the real template (commands/kairos.md), so tests can
+// same order/shape as the real template (commands/handoff.md), so tests can
 // exercise section-aware tiering rather than one undifferentiated blob.
 function v2Fixture({
   branch,
@@ -213,7 +213,7 @@ test('large body over threshold: MARKER_PARTIAL, threshold-gated sections withhe
   assert.ok(ctx.includes('Current State'), 'expected Current State to be named as withheld');
   assert.ok(ctx.includes('Decisions Made'), 'expected Decisions Made to be named as withheld');
   assert.ok(ctx.includes('Open Questions / Blockers'), 'expected Open Questions / Blockers to be named as withheld');
-  assert.ok(ctx.includes('/kairos-resume'), 'expected a pointer to /kairos-resume');
+  assert.ok(ctx.includes('/handoff-resume'), 'expected a pointer to /handoff-resume');
 });
 
 test('HANDOFF_BODY_INJECT_THRESHOLD env var raises the tiering cutoff', () => {
@@ -385,7 +385,7 @@ test('legacy (no frontmatter) HANDOFF.md: MARKER_LEGACY and full content injecte
   const ctx = additionalContextOf(result);
   assert.ok(ctx.startsWith(MARKER_LEGACY));
   assert.ok(ctx.includes('Legacy v1-style file'));
-  assert.ok(ctx.includes('/kairos to upgrade'));
+  assert.ok(ctx.includes('/handoff to upgrade'));
 });
 
 // --- drift detection ---

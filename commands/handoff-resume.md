@@ -2,10 +2,10 @@
 description: Read HANDOFF.md at the project root and brief on where the work stands before doing anything else.
 ---
 
-# Kairos Resume Command
+# Handoff Resume Command
 
 Load `HANDOFF.md` from the project root and fully absorb it before touching any code.
-This is the counterpart to `/kairos`. In most sessions you won't need to run this
+This is the counterpart to `/handoff`. In most sessions you won't need to run this
 manually — the plugin's `SessionStart` hook already injects the `HANDOFF.md` digest into
 context automatically when a session begins in a project that has one. Use this command
 when you want an explicit re-briefing (e.g. mid-session, after the file changed, or if
@@ -50,14 +50,14 @@ through to the full process below (Steps 1-4).
 
 ### Step 1: Find HANDOFF.md
 
-Resolve the project root the same way `/kairos` does (`git rev-parse --show-toplevel`,
+Resolve the project root the same way `/handoff` does (`git rev-parse --show-toplevel`,
 or cwd if not a git repo). Look for `HANDOFF.md` there.
 
 If it doesn't exist:
 
 ```
 No HANDOFF.md found at [resolved project root].
-Run /kairos at the end of a session to create one.
+Run /handoff at the end of a session to create one.
 ```
 
 Then stop.
@@ -65,7 +65,7 @@ Then stop.
 ### Step 2: Read the entire file
 
 Read it in full. Do not summarize yet. If it has a frontmatter digest block at the top
-(`schema_version`, `branch`, `commit_sha`, etc. — see `/kairos`'s format), note its
+(`schema_version`, `branch`, `commit_sha`, etc. — see `/handoff`'s format), note its
 values; you'll use them in Step 3's drift check.
 
 ### Step 2.5: Drift check
@@ -153,11 +153,11 @@ exactly that. Otherwise ask where to start.
 days old. Verify it still reflects reality before relying on it.` — then proceed normally.
 
 **HANDOFF.md is empty or malformed:** report `HANDOFF.md found but appears empty or
-unreadable. You may need to recreate it with /kairos.`
+unreadable. You may need to recreate it with /handoff.`
 
 ## Notes
 
-- Never modify HANDOFF.md when resuming — it's read-only until `/kairos` runs again.
+- Never modify HANDOFF.md when resuming — it's read-only until `/handoff` runs again.
 - Historical content (Session Log, Current State, Decisions Made) describes past
   sessions, not this one — report it as history, never as evidence of this session's own
   progress, effort, or urgency.
@@ -171,6 +171,6 @@ unreadable. You may need to recreate it with /kairos.`
   for where those strings come from.
 - The checkpoint cross-check in Step 2.5 exists because `.handoff/checkpoint.json` is
   often more current than `HANDOFF.md` itself (it's rewritten mechanically on every
-  `PreCompact`/`SessionEnd`, while `HANDOFF.md` only updates when `/kairos` runs) — use it
+  `PreCompact`/`SessionEnd`, while `HANDOFF.md` only updates when `/handoff` runs) — use it
   to catch a "Next Step" that's already been completed instead of taking the file's word
   for it.

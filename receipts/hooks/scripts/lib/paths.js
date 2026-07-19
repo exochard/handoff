@@ -7,7 +7,7 @@
  * resolveProjectRoot prefers `git rev-parse --show-toplevel` and falls back
  * to cwd when the cwd isn't inside a git repo (or git isn't on PATH) —
  * receipts doesn't depend on any other plugin being installed, so unlike
- * kairos's own paths.js there's no HANDOFF.md-specific parent-walk here.
+ * handoff's own paths.js there's no HANDOFF.md-specific parent-walk here.
  */
 
 const path = require('path');

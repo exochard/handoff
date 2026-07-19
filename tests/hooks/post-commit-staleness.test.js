@@ -112,7 +112,7 @@ test('commits-ahead past threshold: nudge printed', () => {
 
   const result = run(dir, { HANDOFF_POST_COMMIT_STALE_COMMITS: '3' });
   assert.strictEqual(result.status, 0);
-  assert.ok(result.stdout.includes('[kairos]'));
+  assert.ok(result.stdout.includes('[handoff]'));
   assert.ok(result.stdout.includes('commit(s) ahead'));
 });
 

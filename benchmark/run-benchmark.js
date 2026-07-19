@@ -82,7 +82,7 @@ function runSessionStart(dir, { source = 'startup' } = {}) {
 }
 
 function runTrials(content, n) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kairos-benchmark-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-benchmark-'));
   try {
     fs.writeFileSync(path.join(dir, 'HANDOFF.md'), content, 'utf8');
     const trials = [];
