@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * The total injection ceiling.
+ *
+ * Per-section caps existed before this; a total did not. A 46k-char HANDOFF.md
+ * measured 11,631 injected chars (~2,900 tokens) at every single session start,
+ * which turns the plugin that exists to spare tokens into a standing tax. The
+ * archive removal in 02d8109 correctly said append-only archiving "just
+ * relocates unbounded growth" — but the growth then moved back into the main
+ * file and nothing bounded what it cost to read.
+ *
+ * Trim order is deliberate: Next Step and What NOT to Retry are what a resuming
+ * session actually needs, so they lose characters last.
+ */
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync, spawnSync } = require('child_process');
+
+const SCRIPT = path.join(__dirname, '..', '..', 'hooks', 'scripts', 'session-start.js');
+const DEFAULT_CEILING = 4000;
+
+let failures = 0;
+function test(name, fn) {
+  try { fn(); console.log(`  ok - ${name}`); }
+  catch (e) { failures += 1; console.error(`  FAIL - ${name}\n    ${e.message}`); }
+}
+
+const PARA = 'This is a realistic paragraph of handoff prose that a session would actually write '
+  + 'when recording what happened and why it mattered to the next person. ';
+
+function section(name, repeats) {
+  return `## ${name}\n\n${PARA.repeat(repeats)}\n\n`;
+}
+
+function repoWith(handoff) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-ceiling-'));
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  fs.writeFileSync(path.join(dir, 'HANDOFF.md'), handoff, 'utf8');
+  execFileSync('git', ['add', '-A'], { cwd: dir });
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init'], { cwd: dir });
+  return dir;
+}
+
+function inject(dir, env) {
+  const result = spawnSync('node', [SCRIPT], {
+    input: JSON.stringify({ cwd: dir }),
+    encoding: 'utf8',
+    env: { ...process.env, HANDOFF_DISABLE_POST_COMMIT_HOOK: '1', ...(env || {}) },
+  });
+  if (!result.stdout || result.stdout.trim() === '') return '';
+  return JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+}
+
+const FRONTMATTER = '---\nschema_version: 2\nupdated: 2026-08-06T12:00:00Z\nstatus: in-progress\n---\n\n';
+
+function bloated() {
+  return FRONTMATTER
+    + section('Goal', 40) + section('Current State', 40) + section('What NOT to Retry', 40)
+    + section('Decisions Made', 40) + section('Open Questions / Blockers', 40)
+    + section('Next Step', 40) + '## Session Log\n\n'
+    + Array.from({ length: 20 }, (unused, i) => `- [2026-08-${i + 1}] — ${PARA.repeat(3)}`).join('\n');
+}
+
+const SMALL = FRONTMATTER
+  + '## Goal\n\nShip the ceiling.\n\n'
+  + '## Current State\n\nMigration landed.\n\n'
+  + '## What NOT to Retry\n\nDo not rename MARKER_* without the legacy read path.\n\n'
+  + '## Decisions Made\n\nCeiling is 4000 chars.\n\n'
+  + '## Open Questions / Blockers\n\nNone.\n\n'
+  + '## Next Step\n\nSplit the oversized test file.\n\n'
+  + '## Session Log\n\n- [2026-08-06] — did the thing\n';
+
+test('a bloated file is held under the default ceiling', () => {
+  const context = inject(repoWith(bloated()));
+  assert.ok(context.length > 0, 'something was injected');
+  assert.ok(
+    context.length <= DEFAULT_CEILING,
+    `injected ${context.length} chars, ceiling ${DEFAULT_CEILING}`
+  );
+});
+
+test('a small file is untouched by the ceiling', () => {
+  const context = inject(repoWith(SMALL));
+  assert.ok(context.includes('Split the oversized test file'), 'Next Step present in full');
+  assert.ok(context.includes('legacy read path'), 'What NOT to Retry present in full');
+  assert.ok(context.length < DEFAULT_CEILING, 'well under the ceiling, so nothing was trimmed');
+});
+
+test('Next Step and What NOT to Retry survive trimming', () => {
+  const context = inject(repoWith(bloated()));
+  assert.ok(/## Next Step/.test(context), 'Next Step heading kept');
+  assert.ok(/## What NOT to Retry/.test(context), 'What NOT to Retry heading kept');
+});
+
+test('Goal gives up characters before the two priority sections do', () => {
+  const context = inject(repoWith(bloated()));
+  const chunk = (heading) => {
+    const m = context.split(`## ${heading}`)[1];
+    return m ? m.split('\n## ')[0].length : 0;
+  };
+  assert.ok(
+    chunk('Goal') <= chunk('Next Step'),
+    `Goal kept ${chunk('Goal')} chars against Next Step's ${chunk('Next Step')}`
+  );
+});
+
+test('the ceiling is env-overridable like the other two limits', () => {
+  const dir = repoWith(bloated());
+  const tight = inject(dir, { HANDOFF_MAX_INJECT_CHARS: '1500' });
+  assert.ok(tight.length <= 1500, `injected ${tight.length} against an override of 1500`);
+
+  const loose = inject(dir, { HANDOFF_MAX_INJECT_CHARS: '9000' });
+  assert.ok(loose.length > tight.length, 'a higher ceiling injects more');
+  assert.ok(loose.length <= 9000);
+});
+
+test('a nonsense override falls back to the default rather than disabling the cap', () => {
+  const context = inject(repoWith(bloated()), { HANDOFF_MAX_INJECT_CHARS: 'banana' });
+  assert.ok(context.length <= DEFAULT_CEILING, `injected ${context.length}`);
+});
+
+test('trimming says so rather than silently dropping text', () => {
+  const context = inject(repoWith(bloated()));
+  assert.ok(
+    /truncated|withheld|trimmed/i.test(context),
+    'graceful degradation means naming what was cut, never dropping it in silence'
+  );
+});
+
+test('the savings line still reports real numbers after trimming', () => {
+  const context = inject(repoWith(bloated()));
+  const match = context.match(/Injected (\d+) chars/i) || context.match(/(\d+) chars? into context/i);
+  assert.ok(match, `expected a savings line, got:\n${context.slice(-400)}`);
+  const claimed = Number(match[1]);
+  assert.ok(
+    Math.abs(claimed - context.length) < context.length * 0.2,
+    `savings line claims ${claimed} chars but the payload is ${context.length}`
+  );
+});
+
+process.exit(failures === 0 ? 0 : 1);

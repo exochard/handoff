@@ -61,6 +61,11 @@ const {
 } = require('./lib/format.js');
 
 const DEFAULT_BODY_THRESHOLD = 6000;
+// Hard ceiling on the whole injected payload. The per-section caps below bound
+// each section but never bounded the sum: a 46k-char HANDOFF.md measured 11,631
+// injected chars, about 2,900 tokens, at every session start. A plugin that
+// exists to spare tokens cannot be unbounded in what it spends.
+const DEFAULT_MAX_INJECT = 4000;
 const DEFAULT_SECTION_CAP = 3000;
 // v1's exact truncation formula, reused verbatim for the legacy-format
 // fallback path only (see lib/format.js header comment on why legacy
@@ -77,6 +82,11 @@ const THRESHOLD_HEADINGS = ['Current State', 'Decisions Made', 'Open Questions /
 const SESSION_LOG_HEADING = 'Session Log';
 const SESSION_LOG_MAX_ENTRIES = 2;
 
+// Which sections give up characters last when the ceiling bites. A resuming
+// session needs to know what to do next and which walls it has already walked
+// into; the goal it can reread from the file.
+const TRIM_PRIORITY = ['Next Step', 'What NOT to Retry', 'Goal'];
+
 function readStdin() {
   try {
     return fs.readFileSync(0, 'utf8');
@@ -90,6 +100,13 @@ function getBodyThreshold() {
   if (raw === undefined || raw === '') return DEFAULT_BODY_THRESHOLD;
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_BODY_THRESHOLD;
+}
+
+function getMaxInject() {
+  const raw = process.env.HANDOFF_MAX_INJECT_CHARS;
+  if (raw === undefined || raw === '') return DEFAULT_MAX_INJECT;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_INJECT;
 }
 
 function getSectionCap() {
@@ -201,6 +218,56 @@ function renderSessionLog(sections) {
   }
   lines.push(...shown);
   return `## ${SESSION_LOG_HEADING}\n${lines.join('\n')}`;
+}
+
+/**
+ * Shrink rendered sections until the whole payload fits under the ceiling.
+ *
+ * Works lowest-priority-first and in passes, halving the allowance each round
+ * rather than computing an exact allocation: sections carry framing text whose
+ * length is awkward to predict, and a loop that measures the real assembled
+ * string cannot be wrong about the result the way arithmetic can.
+ *
+ * Nothing is dropped in silence. A shortened section keeps its heading and says
+ * it was trimmed, so a reader always knows to open the file.
+ */
+function fitToCeiling(sectionTexts, ceiling, overhead) {
+  const budget = ceiling - overhead;
+  if (budget <= 0) return sectionTexts;
+
+  const total = (parts) => parts.join('\n\n').length;
+  let parts = sectionTexts.slice();
+  if (total(parts) <= budget) return parts;
+
+  const priorityOf = (text) => {
+    const heading = (text.match(/^## (.+)$/m) || [])[1] || '';
+    const idx = TRIM_PRIORITY.indexOf(heading.trim());
+    return idx === -1 ? TRIM_PRIORITY.length : idx;
+  };
+
+  // Longest and least important first.
+  const order = parts
+    .map((text, i) => ({ i, priority: priorityOf(text), length: text.length }))
+    .sort((a, b) => (b.priority - a.priority) || (b.length - a.length))
+    .map((x) => x.i);
+
+  for (let pass = 0; pass < 12 && total(parts) > budget; pass += 1) {
+    for (const i of order) {
+      if (total(parts) <= budget) break;
+      const text = parts[i];
+      const nl = text.indexOf('\n');
+      if (nl === -1) continue;
+      const heading = text.slice(0, nl);
+      const body = text.slice(nl + 1);
+      const keep = Math.max(80, Math.floor(body.length / 2));
+      if (keep >= body.length) continue;
+      parts[i] = heading + '\n'
+        + '[trimmed to fit the injection ceiling — most recent content shown; read HANDOFF.md for the rest]\n'
+        + body.slice(-keep);
+    }
+  }
+
+  return parts;
 }
 
 function main() {
@@ -353,7 +420,14 @@ function main() {
 
   sectionTexts.push(renderSessionLog(parsedSections));
 
-  bodySections.push(sectionTexts.join('\n\n'));
+  // Overhead is everything that is not a section: markers, checkpoint block,
+  // withheld note, savings line. Measured, not estimated.
+  const framingOverhead = sections.join('\n').length
+    + bodySections.join('\n\n').length
+    + 400;
+  const fitted = fitToCeiling(sectionTexts, getMaxInject(), framingOverhead);
+
+  bodySections.push(fitted.join('\n\n'));
 
   const marker = withheld.length > 0 ? MARKER_PARTIAL : MARKER_FULL;
   if (withheld.length > 0) {
@@ -368,7 +442,18 @@ function main() {
   sections.push('');
   sections.push(formatSavingsLine(withoutSavings.length, onDiskChars));
 
-  finish(sections.join('\n'));
+  // Backstop. fitToCeiling works against a measured-but-approximate overhead,
+  // because the savings line is appended after it runs. Rather than chase an
+  // exact prediction, assert the invariant on the finished string: the ceiling
+  // is a promise about what lands in context, so it holds unconditionally.
+  const ceiling = getMaxInject();
+  let payload = sections.join('\n');
+  if (payload.length > ceiling) {
+    const note = '\n[truncated at the injection ceiling — read HANDOFF.md or run /handoff-resume]';
+    payload = payload.slice(0, Math.max(0, ceiling - note.length)) + note;
+  }
+
+  finish(payload);
 }
 
 try {

@@ -54,7 +54,17 @@ function run(dir, { source = 'startup', stdinOverride, env } = {}) {
   // a one-time install announcement would otherwise prepend to every test
   // that happens to run in a real (createTempGitRepo()) git repo. Tests that
   // specifically exercise the install behavior override this back via `env`.
-  const mergedEnv = { ...process.env, HANDOFF_DISABLE_POST_COMMIT_HOOK: '1', ...(env || {}) };
+  // Also default the total injection ceiling out of the way. This file predates
+  // it and asserts per-section cap behaviour, which a 4000-char total would
+  // otherwise trim underneath — two limits fighting over the same assertion
+  // tells you nothing about either. Tests for the ceiling itself live in
+  // tests/hooks/inject-ceiling.test.js and set it explicitly.
+  const mergedEnv = {
+    ...process.env,
+    HANDOFF_DISABLE_POST_COMMIT_HOOK: '1',
+    HANDOFF_MAX_INJECT_CHARS: '100000',
+    ...(env || {}),
+  };
   return spawnSync('node', [SCRIPT], {
     cwd: dir,
     input,

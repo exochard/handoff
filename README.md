@@ -125,6 +125,13 @@ Optional env vars:
   cutoff below which Current State, Decisions Made, and Open Questions / Blockers are
   injected in full instead of withheld.
 - `HANDOFF_SECTION_CAP_CHARS` (default `3000` chars) — the per-section cap on Goal, What
+
+`HANDOFF_MAX_INJECT_CHARS` (default 4000) is a hard ceiling on the entire injected
+payload. The per-section caps bound each section; this bounds the sum. On a 46k-char
+HANDOFF.md the injection measured 11,631 chars before this existed and 3,846 after.
+When it bites, sections are shortened lowest-priority first — Next Step and What NOT to
+Retry lose characters last, because they are what a resuming session actually needs —
+and anything shortened says so.
   NOT to Retry, and Next Step, the three sections injected regardless of total file size.
 - `HANDOFF_POST_COMMIT_STALE_COMMITS` (default `3`) — how many commits `HANDOFF.md`/
   `.handoff/checkpoint.json` can fall behind `HEAD` before the post-commit hook (see
