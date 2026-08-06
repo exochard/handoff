@@ -83,14 +83,6 @@ have to verify by hand, section-aware tiering over all-or-nothing, and one proje
 file instead of a fragmented set of stores. Use both if useful — a project-scoped
 `HANDOFF.md` and a broader session archive elsewhere don't conflict.
 
-## Relationship to receipts
-
-This repo's marketplace also hosts [`receipts`](receipts/README.md), a secondary plugin
-linked to Handoff — same marketplace, same philosophy (push not pull, mechanical-first,
-verification over trust), but an independent, optional install. Handoff is the primary
-product here; receipts is not a step toward a broader family of plugins, and there's no
-plan to add a third. As of this writing receipts' hooks are shelved (see its README for
-why) — installing it is safe but currently inert.
 
 ## Install
 
@@ -213,7 +205,6 @@ keep it standalone, offline, and zero-dependency like the rest of the plugin.
 
 Handoff is `1.0.0`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
 and `package.json` — all three must agree. See `CHANGELOG.md` for release history.
-`receipts` versions independently (currently `0.1.0`) since it's a separate, secondary
 plugin, not a lockstep component of Handoff.
 
 ## License

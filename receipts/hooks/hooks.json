@@ -1,5 +1,0 @@
-{
-  "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "_shelved": "Disabled 2026-07-11: the Stop hook's regex claim-detector produced repeated false positives (attributing/quoting/disclaiming text mismatched as first-person assertions) that cost more conversational turns than the checks were worth. Shelved, not deleted — scripts and tests remain in hooks/scripts/ and tests/. Re-enable only after the claim-attribution logic in hooks/scripts/lib/claims.js can distinguish a real first-person assertion from a quote, an attribution to someone else, or an explicit disclaimer.",
-  "hooks": {}
-}
