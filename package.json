@@ -1,10 +1,11 @@
 {
   "name": "handoff",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
-    "test": "node tests/run-all.js",
-    "benchmark": "node benchmark/run-benchmark.js"
+    "test": "node tests/run-all.js && node scripts/check-version-freshness.js",
+    "benchmark": "node benchmark/run-benchmark.js",
+    "check-version": "node scripts/check-version-freshness.js"
   },
   "engines": {
     "node": ">=18"

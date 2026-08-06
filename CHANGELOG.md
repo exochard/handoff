@@ -1,8 +1,49 @@
 # Changelog
 
-Format loosely follows [Keep a Changelog](https://keepachangelog.com/). Kairos and
-receipts version independently — receipts is a secondary, linked-but-separate plugin
-hosted in the same marketplace (see root `README.md`'s "Relationship to receipts").
+Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
+
+## handoff 2.0.0 — 2026-08-06
+
+### Breaking
+
+- `receipts` is gone. It had been shelved since 2026-07-11 with its hooks disabled, so
+  installing it did nothing at all. A second plugin that installs and then sits inert is not
+  a shipped product. The idea survives in `docs/ROADMAP.md` as the flagship next plugin,
+  along with the lesson its detector taught: look for the absence of mechanical evidence,
+  not for claims in prose.
+- Hook ids are `handoff:*` rather than `kairos:*`, finishing the rename started in
+  `96d95de`.
+
+### Added
+
+- **A total ceiling on injected context**, `HANDOFF_MAX_INJECT_CHARS`, default 4000. The
+  per-section caps bounded each section and nothing bounded the sum: a 46k-char
+  `HANDOFF.md` measured 11,631 injected chars, roughly 2,900 tokens, at every session
+  start. The same file now injects 3,846. This repo's own file is under the ceiling and
+  unaffected.
+
+  Commit `02d8109` removed `HANDOFF-ARCHIVE.md` because append-only archiving "just
+  relocates unbounded growth". That was the right call, and the growth then moved back into
+  the main file where nothing bounded what reading it cost.
+
+  Trimming runs lowest-priority first: Next Step and What NOT to Retry give up characters
+  last, because they are what a resuming session actually needs. Anything shortened keeps
+  its heading and says it was trimmed.
+- A migration for the post-commit hook marker. The marker strings live in every clone's
+  `.git/hooks/post-commit`, so renaming them naively would have made `extractBlock()` stop
+  recognising hooks installed under the old name — `ensurePostCommitHook()` would have
+  classified them `skipped-foreign-hook` and returned before installing anything, silently
+  abandoning its own hook in every repo that already had one. The installer now reads either
+  marker and writes only the new one.
+
+### Fixed
+
+- `format.js` carried a comment justifying the half-done rename with the claim that the hook
+  id "was renamed to `kairos:session-start`". The rename ran the other way; the id had
+  simply never been updated.
+- `session-start.test.js` hardcoded the marker string instead of importing it, which is why
+  it went on asserting the pre-rename value long after the installer stopped writing it.
+
 
 ## kairos 1.0.0 — 2026-07-12
 
