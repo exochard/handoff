@@ -13,7 +13,7 @@
  * frontmatter or .handoff/checkpoint.json is more recently recorded against
  * the actual current HEAD, and prints a one-line terminal nudge if either
  * the commit-count or elapsed-time threshold is exceeded. This is the one
- * Kairos check that runs independent of any Claude Code session being open
+ * handoff check that runs independent of any Claude Code session being open
  * at all.
  *
  * Always exits 0 — must never fail or block a real `git commit`.

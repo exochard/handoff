@@ -358,7 +358,7 @@ function runWorstCaseBenchmark() {
 }
 
 function main() {
-  console.log('Kairos injected-context benchmark');
+  console.log('handoff injected-context benchmark');
   console.log('(chars measured directly by spawning the real hook; token counts are chars/4, estimate)');
   console.log(
     'DISCLAIMER: every char count and timing number below is real and measured. Token counts ' +

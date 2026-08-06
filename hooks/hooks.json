@@ -11,7 +11,7 @@
           }
         ],
         "description": "Auto-load HANDOFF.md into context at the start of a new session",
-        "id": "kairos:session-start"
+        "id": "handoff:session-start"
       }
     ],
     "PreCompact": [
@@ -24,7 +24,7 @@
           }
         ],
         "description": "Write a mechanical git-state checkpoint before context compaction discards detail",
-        "id": "kairos:pre-compact-checkpoint"
+        "id": "handoff:pre-compact-checkpoint"
       }
     ],
     "SessionEnd": [
@@ -37,7 +37,7 @@
           }
         ],
         "description": "Write a mechanical git-state checkpoint when the session ends",
-        "id": "kairos:session-end-checkpoint"
+        "id": "handoff:session-end-checkpoint"
       }
     ]
   }

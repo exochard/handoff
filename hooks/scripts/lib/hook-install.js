@@ -4,7 +4,7 @@
 /**
  * Idempotent installer/maintainer for the post-commit staleness git hook.
  * Called only from session-start.js, once per session, per project — this
- * is the sole place Kairos ever writes into .git/hooks/, since Claude Code's
+ * is the sole place handoff ever writes into .git/hooks/, since Claude Code's
  * own plugin schema has no install-time/first-load lifecycle event to hook
  * into instead (confirmed: hooks/hooks.json only supports SessionStart /
  * PreCompact / SessionEnd).
@@ -21,8 +21,21 @@ const path = require('path');
 
 const { coreHooksPath } = require('./git.js');
 
-const MARKER_START = '# >>> kairos:post-commit-staleness >>>';
-const MARKER_END = '# <<< kairos:post-commit-staleness <<<';
+const MARKER_START = '# >>> handoff:post-commit-staleness >>>';
+const MARKER_END = '# <<< handoff:post-commit-staleness <<<';
+
+/**
+ * The pre-rename markers, kept readable forever and never written again.
+ *
+ * These strings live in the .git/hooks/post-commit of every clone where the
+ * plugin ran before the rename. Dropping them is not a cosmetic change: without
+ * them extractBlock() stops recognising those hooks, ensurePostCommitHook()
+ * classifies them 'skipped-foreign-hook' and returns before installing
+ * anything, and the plugin quietly stops maintaining its own hook in every repo
+ * that already had it. Recognising the old name is what makes the rename safe.
+ */
+const LEGACY_MARKER_START = '# >>> kairos:post-commit-staleness >>>';
+const LEGACY_MARKER_END = '# <<< kairos:post-commit-staleness <<<';
 
 function buildBlock(scriptAbsPath) {
   return [
@@ -38,11 +51,18 @@ function hookFileContent(scriptAbsPath) {
   return `#!/bin/sh\n${buildBlock(scriptAbsPath)}\n`;
 }
 
-function extractBlock(content) {
-  const startIdx = content.indexOf(MARKER_START);
-  const endIdx = content.indexOf(MARKER_END);
+/** Locate a block under either marker pair. `legacy` says which one matched. */
+function findBlock(content, start, end) {
+  const startIdx = content.indexOf(start);
+  const endIdx = content.indexOf(end);
   if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) return null;
-  return content.slice(startIdx, endIdx + MARKER_END.length);
+  return { startIdx, endIdx: endIdx + end.length, text: content.slice(startIdx, endIdx + end.length) };
+}
+
+function extractBlock(content) {
+  const found = findBlock(content, MARKER_START, MARKER_END)
+    || findBlock(content, LEGACY_MARKER_START, LEGACY_MARKER_END);
+  return found ? found.text : null;
 }
 
 function ensurePostCommitHook(root, scriptAbsPath) {
@@ -77,30 +97,48 @@ function ensurePostCommitHook(root, scriptAbsPath) {
       return { status: 'installed', firstInstall: true };
     }
 
-    const existing = fs.readFileSync(hookPath, 'utf8');
-    const existingBlock = extractBlock(existing);
-    if (existingBlock === null) {
+    let existing = fs.readFileSync(hookPath, 'utf8');
+    const newBlock = buildBlock(scriptAbsPath);
+
+    // Strip any pre-rename block first, so a file carrying both never ends up
+    // running the staleness check twice per commit.
+    const legacy = findBlock(existing, LEGACY_MARKER_START, LEGACY_MARKER_END);
+    let migrated = false;
+    if (legacy) {
+      const hasCurrent = findBlock(existing, MARKER_START, MARKER_END) !== null;
+      existing = existing.slice(0, legacy.startIdx)
+        + (hasCurrent ? '' : newBlock)
+        + existing.slice(legacy.endIdx);
+      migrated = true;
+    }
+
+    const current = findBlock(existing, MARKER_START, MARKER_END);
+    if (current === null) {
       // Foreign hook (Husky, hand-written, ...) — not ours, never touch it.
       return { status: 'skipped-foreign-hook', firstInstall: false };
     }
 
-    const newBlock = buildBlock(scriptAbsPath);
-    if (existingBlock === newBlock) {
+    if (!migrated && current.text === newBlock) {
       return { status: 'unchanged', firstInstall: false };
     }
 
-    // Ours from a prior run, but the embedded script path changed (e.g. a
-    // Kairos version bump moved the plugin cache directory) — replace only
-    // the marker-delimited block, leave everything else byte-for-byte.
-    const startIdx = existing.indexOf(MARKER_START);
-    const endIdx = existing.indexOf(MARKER_END) + MARKER_END.length;
-    const updated = existing.slice(0, startIdx) + newBlock + existing.slice(endIdx);
+    // Ours, but the embedded script path changed (a version bump moves the
+    // plugin cache directory) or the block just came across from the old
+    // marker — replace only the marker-delimited block, leave the rest
+    // byte-for-byte.
+    const updated = existing.slice(0, current.startIdx) + newBlock + existing.slice(current.endIdx);
     fs.writeFileSync(hookPath, updated, 'utf8');
     fs.chmodSync(hookPath, 0o755);
-    return { status: 'updated', firstInstall: false };
+    return { status: migrated ? 'migrated' : 'updated', firstInstall: false };
   } catch {
     return { status: 'error', firstInstall: false };
   }
 }
 
-module.exports = { ensurePostCommitHook, MARKER_START, MARKER_END };
+module.exports = {
+  ensurePostCommitHook,
+  MARKER_START,
+  MARKER_END,
+  LEGACY_MARKER_START,
+  LEGACY_MARKER_END,
+};

@@ -13,13 +13,15 @@
  * commands/handoff-resume.md's Step 0 in the same change or that test
  * will fail.
  *
- * The `[handoff:session-start]` prefix on every marker is deliberately left
- * unchanged by the Kairos rename, even though hooks/hooks.json's matching
- * hook id was renamed to `kairos:session-start` — the prefix is a fixed
- * string identifying which *hook script* produced the line, not a mirror of
- * the hook id or the plugin's product name, and there is no code anywhere
- * that requires the two to stay in sync. Only the descriptive suffix after
- * the prefix changes across markers.
+ * The `[handoff:session-start]` prefix identifies which *hook script*
+ * produced the line. It is not a mirror of the hook id or the product name,
+ * and no code requires the two to stay in sync; only the descriptive suffix
+ * after the prefix differs between markers.
+ *
+ * An earlier version of this comment claimed the prefix was left alone
+ * because the hook id "was renamed to kairos:session-start". The rename ran
+ * the other way, kairos -> handoff, and the hook id had simply not been
+ * updated yet. It has been now.
  */
 
 const MARKER_FULL = '[handoff:session-start] full digest+body injected';

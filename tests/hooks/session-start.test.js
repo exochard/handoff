@@ -553,7 +553,10 @@ test('stale/nonexistent cwd: exits 0 with no payload (stdout stays reserved for 
 const POST_COMMIT_SCRIPT_PATH = path.join(
   __dirname, '..', '..', 'hooks', 'scripts', 'post-commit-staleness.js'
 );
-const HOOK_MARKER_START = '# >>> kairos:post-commit-staleness >>>';
+// Imported rather than restated. This line previously hardcoded the marker,
+// which is how it went on asserting the pre-rename string long after the
+// installer stopped writing it.
+const { MARKER_START: HOOK_MARKER_START } = require('../../hooks/scripts/lib/hook-install.js');
 
 function installedHookPath(dir) {
   return path.join(dir, '.git', 'hooks', 'post-commit');
