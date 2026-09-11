@@ -623,6 +623,125 @@ test('post-commit hook: one-time install announcement appears on run 1, not on r
   assert.ok(!secondCtx.includes('Installed a post-commit git hook'));
 });
 
+// --- Claude Code SessionStart semantics (v2.1.x hooks reference) ---
+
+function hookOutputOf(result) {
+  if (!result.stdout || !result.stdout.trim()) return null;
+  return JSON.parse(result.stdout).hookSpecificOutput;
+}
+
+function v2FixtureWithHeadings({ openQuestionsHeading = '## Open Questions / Blockers', openQuestions = 'No active blockers.' } = {}) {
+  const repo = createTempGitRepo();
+  cleanupDirs.push(repo);
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'hello\n');
+  commit(repo, 'initial');
+  const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+
+  const lines = [
+    '---',
+    'schema_version: 1',
+    'last_updated: 2026-07-11T15:42:00Z',
+    'project: fixture-project',
+    'branch: main',
+    `commit_sha: ${sha}`,
+    'status: in-progress',
+    'goal: Ship the v2 rewrite.',
+    'next_step: Run the test suite.',
+    'blockers_count: 0',
+    '---',
+    '',
+    '# HANDOFF',
+    '',
+    '## Goal',
+    '',
+    'Ship the thing.',
+    '',
+    '---',
+    '',
+    openQuestionsHeading,
+    '',
+    openQuestions,
+    '',
+  ];
+  writeHandoff(repo, lines.join('\n'));
+  return repo;
+}
+
+test('emits hookSpecificOutput.sessionTitle (project + branch + status) on startup', () => {
+  const dir = v2FixtureWithHeadings();
+  const out = hookOutputOf(run(dir, { source: 'startup' }));
+  assert.ok(out, 'expected a JSON payload');
+  assert.strictEqual(out.sessionTitle, 'fixture-project (main): in-progress');
+  assert.ok(out.additionalContext.includes('HANDOFF digest:'));
+});
+
+test('source "fork" is handled like "startup": title emitted, no compact checkpoint block', () => {
+  const dir = v2FixtureWithHeadings();
+  writeCheckpoint(dir, {
+    schema_version: 1,
+    written_by: 'pre-compact',
+    written_at: new Date().toISOString(),
+    cwd: dir,
+    git: { branch: 'main', commit_sha: 'abc', dirty: false, diff_stat: '', changed_files: [] },
+  });
+
+  const out = hookOutputOf(run(dir, { source: 'fork' }));
+  assert.ok(out, 'expected a JSON payload for source=fork');
+  assert.strictEqual(out.sessionTitle, 'fixture-project (main): in-progress');
+  assert.ok(!out.additionalContext.includes('mechanically-written checkpoint'),
+    'fork must not get the compact-only checkpoint block');
+});
+
+test('sessionTitle applies on resume but not on clear or compact', () => {
+  const dir = v2FixtureWithHeadings();
+
+  assert.ok(hookOutputOf(run(dir, { source: 'resume' })).sessionTitle);
+  assert.strictEqual(hookOutputOf(run(dir, { source: 'clear' })).sessionTitle, undefined);
+  assert.strictEqual(hookOutputOf(run(dir, { source: 'compact' })).sessionTitle, undefined);
+});
+
+test('a user-set session_title (--name / /rename) is never overwritten', () => {
+  const dir = v2FixtureWithHeadings();
+  const input = JSON.stringify({ cwd: dir, source: 'startup', session_title: 'my chosen name' });
+  const out = hookOutputOf(run(dir, { stdinOverride: input }));
+  assert.strictEqual(out.sessionTitle, undefined);
+});
+
+test('emits hookSpecificOutput.watchPaths with the absolute HANDOFF.md path', () => {
+  const dir = v2FixtureWithHeadings();
+  const out = hookOutputOf(run(dir, { source: 'startup' }));
+  assert.deepStrictEqual(out.watchPaths, [path.join(fs.realpathSync(dir), 'HANDOFF.md')]);
+});
+
+test('no HANDOFF.md: no watchPaths, no sessionTitle, still exit 0', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+
+  const result = run(dir, { source: 'startup' });
+  assert.strictEqual(result.status, 0);
+  assert.strictEqual((result.stdout || '').trim(), '', 'nothing to emit at all');
+});
+
+// --- section heading aliases ---
+
+test('a short-form heading ("Open Questions") resolves to "Open Questions / Blockers" instead of "(not found)"', () => {
+  const dir = v2FixtureWithHeadings({
+    openQuestionsHeading: '## Open Questions',
+    openQuestions: 'Waiting on API access.',
+  });
+  const ctx = additionalContextOf(run(dir, { source: 'startup' }));
+  assert.ok(
+    ctx.includes('## Open Questions / Blockers\nWaiting on API access.'),
+    'section content is injected under the canonical heading'
+  );
+  assert.ok(
+    !ctx.includes('## Open Questions / Blockers\n(not found in HANDOFF.md)'),
+    'the alias must not fall through to the not-found line'
+  );
+});
+
 for (const dir of cleanupDirs) {
   cleanup(dir);
 }

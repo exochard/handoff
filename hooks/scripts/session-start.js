@@ -4,7 +4,10 @@
 /**
  * SessionStart hook — section-aware HANDOFF.md digest injection.
  *
- * Reads {cwd, source} from stdin ("startup"|"resume"|"clear"|"compact").
+ * Reads {cwd, source, session_title?} from stdin
+ * ("startup"|"resume"|"clear"|"compact"|"fork" — "fork" is a session forked
+ * from an existing one and is treated like "startup"; only "compact" gets
+ * special handling).
  * If HANDOFF.md exists at the resolved project root:
  *   1. Always inject the frontmatter digest block.
  *   2. Drift detection: compare the digest's recorded branch/commit_sha
@@ -14,6 +17,11 @@
  *      last mechanical checkpoint (.handoff/checkpoint.json) if present,
  *      since the auto-summary that just ran is lossy and the checkpoint is
  *      not.
+ *   4. Name the session and watch the file: the emitted JSON payload
+ *      carries hookSpecificOutput.sessionTitle (project + branch + status;
+ *      only on startup/resume/fork, never over a user-set session_title)
+ *      and hookSpecificOutput.watchPaths ([HANDOFF.md] while it exists) —
+ *      both fields per the current Claude Code hooks reference.
  *   4. Section-aware body injection (replaces the old binary full-vs-digest
  *      cutoff): Goal, What NOT to Retry, and Next Step are always injected,
  *      each capped at HANDOFF_SECTION_CAP_CHARS chars (default 3000, with a
@@ -47,7 +55,7 @@ const path = require('path');
 const { resolveProjectRoot, handoffPath, checkpointPath } = require('./lib/paths.js');
 const { isGitRepo, currentBranch, currentCommitSha, commitsAhead } = require('./lib/git.js');
 const { parseFrontmatter } = require('./lib/frontmatter.js');
-const { parseSections } = require('./lib/sections.js');
+const { parseSections, findSection } = require('./lib/sections.js');
 const { ensurePostCommitHook } = require('./lib/hook-install.js');
 const {
   MARKER_FULL,
@@ -116,14 +124,45 @@ function getSectionCap() {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_SECTION_CAP;
 }
 
+// Extras accumulated during main() and attached to every emitted payload.
+// Set at most once per run, after the digest (or its absence) is known.
+const sessionExtras = {};
+
 function emit(additionalContext) {
-  const payload = JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: 'SessionStart',
-      additionalContext,
-    },
-  });
-  process.stdout.write(payload);
+  const hookSpecificOutput = {
+    hookEventName: 'SessionStart',
+    additionalContext,
+  };
+  // SessionStart hookSpecificOutput fields, verified against the current
+  // Claude Code hooks reference: sessionTitle (project + branch + status,
+  // only on startup/resume/fork and never over a user-set title) and
+  // watchPaths (HANDOFF.md, only while the file exists). Older Claude Code
+  // versions ignore unknown JSON fields, so emitting them is safe.
+  if (sessionExtras.sessionTitle) hookSpecificOutput.sessionTitle = sessionExtras.sessionTitle;
+  if (sessionExtras.watchPaths) hookSpecificOutput.watchPaths = sessionExtras.watchPaths;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput }));
+}
+
+// SessionTitle applies on exactly these sources per the hooks reference;
+// Claude Code ignores it on "clear" and "compact".
+const TITLE_SOURCES = new Set(['startup', 'resume', 'fork']);
+const SESSION_TITLE_MAX_CHARS = 60;
+
+function buildSessionTitle(source, presetTitle, root, digest) {
+  if (!TITLE_SOURCES.has(source)) return null;
+  // input.session_title carries a title the user set explicitly (--name /
+  // /rename) — never overwrite one of those.
+  if (typeof presetTitle === 'string' && presetTitle.trim().length > 0) return null;
+  const fromDigest = digest && typeof digest === 'object' ? digest : {};
+  const project = String(fromDigest.project || '').trim() || path.basename(root);
+  const branch = String(fromDigest.branch || '').trim();
+  const status = String(fromDigest.status || '').trim();
+  let title = branch ? `${project} (${branch})` : project;
+  if (status) title += `: ${status}`;
+  if (title.length > SESSION_TITLE_MAX_CHARS) {
+    title = title.slice(0, SESSION_TITLE_MAX_CHARS - 3) + '...';
+  }
+  return title;
 }
 
 // Set at most once per run, right after resolving root, if this is the very
@@ -174,13 +213,6 @@ function readCheckpoint(root) {
   } catch {
     return null;
   }
-}
-
-function findSection(sections, heading) {
-  const found = sections.find(
-    (s) => s.heading.toLowerCase() === heading.toLowerCase()
-  );
-  return found ? found.content : '';
 }
 
 function renderCappedSection(sections, heading, cap) {
@@ -274,6 +306,7 @@ function main() {
   const raw = readStdin();
   let cwd = process.cwd();
   let source = null;
+  let presetSessionTitle = null;
   try {
     const input = JSON.parse(raw);
     if (input && typeof input.cwd === 'string' && input.cwd.length > 0) {
@@ -281,6 +314,13 @@ function main() {
     }
     if (input && typeof input.source === 'string') {
       source = input.source;
+    }
+    // source "fork" (a session forked via --fork-session / /fork / /branch)
+    // behaves like "startup" everywhere below — only "compact" gets special
+    // handling. Before Claude Code v2.1.214 forked sessions reported source
+    // "resume", so nothing here keys off "fork" beyond the title set.
+    if (input && typeof input.session_title === 'string') {
+      presetSessionTitle = input.session_title;
     }
   } catch {
     // stdin not JSON or empty — fall back to process.cwd(), source stays null
@@ -336,6 +376,8 @@ function main() {
     finish();
   }
 
+  sessionExtras.watchPaths = [path.resolve(filePath)];
+
   let content;
   try {
     content = fs.readFileSync(filePath, 'utf8');
@@ -352,6 +394,8 @@ function main() {
 
   // --- Legacy fallback: no/invalid frontmatter, v1-style full injection ---
   if (!ok) {
+    // No digest to title from — project name only, from the directory.
+    sessionExtras.sessionTitle = buildSessionTitle(source, presetSessionTitle, root, null);
     const truncated = content.length > LEGACY_MAX_INJECT_CHARS;
     const legacyBody = truncated
       ? content.slice(0, LEGACY_MAX_INJECT_CHARS) +
@@ -378,6 +422,7 @@ function main() {
 
   // --- v2 digest path ---
   const digest = data || {};
+  sessionExtras.sessionTitle = buildSessionTitle(source, presetSessionTitle, root, digest);
   const sections = [];
   const bodySections = [];
 
