@@ -4,7 +4,7 @@
 /**
  * SessionEnd hook — same mechanical checkpoint as pre-compact-checkpoint.js,
  * written when the session actually ends rather than when compaction fires.
- * "Latest wins": whichever of the two hooks ran most recently owns the
+ * "Latest wins": whichever of the checkpoint hooks ran most recently owns the
  * current .handoff/checkpoint.json — there is no history, by design: exactly
  * one current truth, not an accumulating log.
  *
@@ -12,52 +12,29 @@
  * mechanical git-state only, not a substitute for the judgment-driven
  * HANDOFF.md write that /handoff does.
  *
+ * Thin wrapper over lib/checkpoint.js, shared with the pre-compact and
+ * post-compact checkpoint hooks — the writer lives there.
+ *
  * True no-op (no directory even created) when the project isn't a git
  * repo. Always exits 0 — must never break session end.
+ *
+ * Runtime: ~0.02s cold on an ordinary repo (six short git subprocesses),
+ * far inside the ~1.5s shared SessionEnd budget plugin hooks get. The
+ * budget cannot be raised per-plugin; if a pathological repo ever needs
+ * more, CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS overrides it (see README).
  */
 
-const fs = require('fs');
-
-const { resolveProjectRoot, checkpointDir, checkpointPath } = require('./lib/paths.js');
 const {
   isGitRepo,
-  currentBranch,
-  currentCommitSha,
-  isDirty,
-  diffStat,
-  changedFiles,
-} = require('./lib/git.js');
-
-function readStdin() {
-  try {
-    return fs.readFileSync(0, 'utf8');
-  } catch {
-    return '';
-  }
-}
-
-function writeCheckpointAtomic(root, checkpoint) {
-  const dir = checkpointDir(root);
-  fs.mkdirSync(dir, { recursive: true });
-  const finalPath = checkpointPath(root);
-  const tmpPath = `${finalPath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(checkpoint, null, 2), 'utf8');
-  fs.renameSync(tmpPath, finalPath);
-}
+  readStdin,
+  resolveFromStdin,
+  buildCheckpoint,
+  writeCheckpointAtomic,
+  checkpointPath,
+} = require('./lib/checkpoint.js');
 
 function main() {
-  const raw = readStdin();
-  let cwd = process.cwd();
-  try {
-    const input = JSON.parse(raw);
-    if (input && typeof input.cwd === 'string' && input.cwd.length > 0) {
-      cwd = input.cwd;
-    }
-  } catch {
-    // stdin not JSON or empty — fall back to process.cwd()
-  }
-
-  const root = resolveProjectRoot(cwd);
+  const { cwd, root } = resolveFromStdin(readStdin());
 
   if (root === null) {
     process.stdout.write(
@@ -72,20 +49,7 @@ function main() {
     process.exit(0);
   }
 
-  const checkpoint = {
-    schema_version: 1,
-    written_by: 'session-end',
-    written_at: new Date().toISOString(),
-    cwd: root,
-    git: {
-      branch: currentBranch(root),
-      commit_sha: currentCommitSha(root),
-      dirty: isDirty(root),
-      diff_stat: diffStat(root),
-      changed_files: changedFiles(root),
-    },
-  };
-
+  const checkpoint = buildCheckpoint(root, 'session-end');
   writeCheckpointAtomic(root, checkpoint);
 
   process.stdout.write(

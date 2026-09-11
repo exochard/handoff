@@ -13,6 +13,7 @@ const {
 } = require(path.join(__dirname, '..', 'helpers', 'tmp-repo.js'));
 
 const PRE_COMPACT_SCRIPT = path.join(__dirname, '..', '..', 'hooks', 'scripts', 'pre-compact-checkpoint.js');
+const POST_COMPACT_SCRIPT = path.join(__dirname, '..', '..', 'hooks', 'scripts', 'post-compact-checkpoint.js');
 const SESSION_END_SCRIPT = path.join(__dirname, '..', '..', 'hooks', 'scripts', 'session-end-checkpoint.js');
 
 let passed = 0;
@@ -171,6 +172,75 @@ test('no history is kept: only one checkpoint.json ever exists in .handoff/', ()
 
   const entries = fs.readdirSync(path.join(dir, '.handoff'));
   assert.deepStrictEqual(entries, ['checkpoint.json']);
+});
+
+// --- post-compact: same writer, guaranteed to fire after compaction ---
+
+test('post-compact: non-git dir is a true no-op, .handoff/ is never created', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  const result = run(POST_COMPACT_SCRIPT, dir);
+  assert.strictEqual(result.status, 0);
+  assert.strictEqual(fs.existsSync(path.join(dir, '.handoff')), false);
+});
+
+test('post-compact: writes .handoff/checkpoint.json with written_by "post-compact"', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+
+  const result = run(POST_COMPACT_SCRIPT, dir);
+  assert.strictEqual(result.status, 0);
+
+  const checkpoint = JSON.parse(fs.readFileSync(path.join(dir, '.handoff', 'checkpoint.json'), 'utf8'));
+  assert.strictEqual(checkpoint.written_by, 'post-compact');
+  assert.strictEqual(checkpoint.schema_version, 1);
+  assert.ok(checkpoint.git.commit_sha);
+});
+
+test('post-compact: advisory stdout line mentions the checkpoint path', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+
+  const result = run(POST_COMPACT_SCRIPT, dir);
+  assert.ok(result.stdout.includes('Post-compaction checkpoint'));
+  assert.ok(result.stdout.includes('.handoff'));
+});
+
+test('post-compact: malformed stdin does not crash and still exits 0', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+
+  const result = spawnSync('node', [POST_COMPACT_SCRIPT], {
+    cwd: dir,
+    input: 'not json',
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.strictEqual(result.status, 0);
+});
+
+test('latest-wins holds across all three checkpoint hooks', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+
+  const order = [PRE_COMPACT_SCRIPT, SESSION_END_SCRIPT, POST_COMPACT_SCRIPT, PRE_COMPACT_SCRIPT];
+  const expected = ['pre-compact', 'session-end', 'post-compact', 'pre-compact'];
+  for (let i = 0; i < order.length; i += 1) {
+    run(order[i], dir);
+    const checkpoint = JSON.parse(fs.readFileSync(path.join(dir, '.handoff', 'checkpoint.json'), 'utf8'));
+    assert.strictEqual(checkpoint.written_by, expected[i]);
+  }
+
+  const entries = fs.readdirSync(path.join(dir, '.handoff'));
+  assert.deepStrictEqual(entries, ['checkpoint.json'], 'still exactly one current truth');
 });
 
 for (const dir of cleanupDirs) {
