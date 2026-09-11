@@ -2,6 +2,57 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 2.1.0 — 2026-09-11
+
+### Added
+
+- **PostCompact checkpoint hook.** PreCompact fires before compaction with zero lead
+  time; PostCompact always runs after compaction completes, so a checkpoint whose
+  `written_at` lands after the auto-summary ran is itself the mechanical signal that a
+  compaction happened around this state. Registered as `handoff:post-compact-checkpoint`.
+- **SessionStart `sessionTitle`.** The emitted JSON now names the session
+  `<project> (<branch>): <status>` (60-char cap) — only when source is
+  startup/resume/fork and stdin carried no user-set `session_title`, per the hooks
+  reference.
+- **SessionStart `watchPaths`.** `[<absolute HANDOFF.md path>]` while the file exists,
+  so Claude Code watches the digest for FileChanged during the session. Both fields are
+  ignored by older clients.
+- Source `fork` (sessions forked via `--fork-session` / `/fork` / `/branch`; reported as
+  `resume` before Claude Code v2.1.214) is handled like `startup`.
+- `tests/hooks/stdout-contract.test.js` pins every hook script's stdout to the shape the
+  hook runner parses safely (empty / one single-line JSON object / plain text not
+  starting with `{`) — since v2.1.248, JSON-looking-unparseable stdout is a hook error.
+
+### Fixed
+
+- **Dead installed hook revival.** `ensurePostCommitHook()` compared block bytes only,
+  so a `.git/hooks/post-commit` that lost its executable bit — which git then silently
+  skips — was reported `unchanged` forever. The bit is now restored (status
+  `restored`), with an end-to-end regression test proving via real commits that a 644
+  hook is skipped, maintenance revives it, and the nudge fires. This hardening came out
+  of the post-mortem of this repo's own 9-commit / 8-week self-drift: every mechanism
+  worked when triggered, but the nudge is commit-triggered and hook maintenance is
+  SessionStart-triggered, and this clone got neither for five weeks. Documented as a
+  coverage boundary in `lib/hook-install.js`.
+- Section headings resolve case-insensitively with known aliases: a file saying
+  `## Open Questions` (or `Decisions`, `Next Steps`, …) no longer falls through to
+  "(not found in HANDOFF.md)" when the template's canonical heading is
+  `Open Questions / Blockers`. `lib/sections.js` exports `findSection()`; session-start
+  uses it.
+- `walkUpForHandoff()` no longer walks above a git toplevel: the fallback path (git
+  missing/slow/erroring) could let a stale parent `.handoff/` or `HANDOFF.md` hijack
+  checkpoint writes out of the repo.
+- `pre-compact-checkpoint.js` and `session-end-checkpoint.js` (~80 near-identical
+  lines) share `lib/checkpoint.js`; both are thin wrappers now.
+
+### Docs
+
+- README version corrected (said 1.0.0), the env-var bullet list repaired after a
+  mid-bullet insertion, an orphan receipts-era sentence fragment removed,
+  `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` documented (SessionEnd hooks share a ~1.5s
+  budget plugin-side timeouts can't raise; the checkpoint script measures ~0.02s
+  cold), and the receipts plugin recorded as superseded in the 2.0.0 entry.
+
 ## handoff 2.0.0 — 2026-08-06
 
 ### Breaking

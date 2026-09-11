@@ -4,10 +4,10 @@
 /**
  * SessionStart hook — section-aware HANDOFF.md digest injection.
  *
- * Reads {cwd, source, session_title?} from stdin
- * ("startup"|"resume"|"clear"|"compact"|"fork" — "fork" is a session forked
- * from an existing one and is treated like "startup"; only "compact" gets
- * special handling).
+ * Reads {cwd, source, session_title?} from stdin; source is one of
+ * "startup"|"resume"|"clear"|"compact"|"fork" — "fork" (a session forked
+ * via --fork-session / /fork / /branch) is treated like "startup"; only
+ * "compact" gets special handling.
  * If HANDOFF.md exists at the resolved project root:
  *   1. Always inject the frontmatter digest block.
  *   2. Drift detection: compare the digest's recorded branch/commit_sha
@@ -17,11 +17,6 @@
  *      last mechanical checkpoint (.handoff/checkpoint.json) if present,
  *      since the auto-summary that just ran is lossy and the checkpoint is
  *      not.
- *   4. Name the session and watch the file: the emitted JSON payload
- *      carries hookSpecificOutput.sessionTitle (project + branch + status;
- *      only on startup/resume/fork, never over a user-set session_title)
- *      and hookSpecificOutput.watchPaths ([HANDOFF.md] while it exists) —
- *      both fields per the current Claude Code hooks reference.
  *   4. Section-aware body injection (replaces the old binary full-vs-digest
  *      cutoff): Goal, What NOT to Retry, and Next Step are always injected,
  *      each capped at HANDOFF_SECTION_CAP_CHARS chars (default 3000, with a
@@ -39,7 +34,12 @@
  *      exact string to decide whether to give a condensed recap, surface
  *      only the withheld sections, or fall back to a full re-briefing. See
  *      lib/format.js for the marker constants.
- *   5. Savings signal: real injected-chars vs. real on-disk file size.
+ *   5. Session naming + file watch: the emitted JSON also carries
+ *      hookSpecificOutput.sessionTitle (project + branch + status; only on
+ *      startup/resume/fork, never over a user-set session_title) and
+ *      hookSpecificOutput.watchPaths ([HANDOFF.md] while it exists), per
+ *      the current Claude Code hooks reference; older clients ignore both.
+ *   6. Savings signal: real injected-chars vs. real on-disk file size.
  *
  * On frontmatter parse failure (legacy pre-v2 HANDOFF.md, or a corrupted
  * file), falls back to v1-style full-file injection with an upgrade note
@@ -124,8 +124,7 @@ function getSectionCap() {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_SECTION_CAP;
 }
 
-// Extras accumulated during main() and attached to every emitted payload.
-// Set at most once per run, after the digest (or its absence) is known.
+// Extras accumulated during main(), attached to every emitted payload.
 const sessionExtras = {};
 
 function emit(additionalContext) {
@@ -133,11 +132,8 @@ function emit(additionalContext) {
     hookEventName: 'SessionStart',
     additionalContext,
   };
-  // SessionStart hookSpecificOutput fields, verified against the current
-  // Claude Code hooks reference: sessionTitle (project + branch + status,
-  // only on startup/resume/fork and never over a user-set title) and
-  // watchPaths (HANDOFF.md, only while the file exists). Older Claude Code
-  // versions ignore unknown JSON fields, so emitting them is safe.
+  // sessionTitle / watchPaths are SessionStart hookSpecificOutput fields per
+  // the current hooks reference; older Claude Code ignores unknown fields.
   if (sessionExtras.sessionTitle) hookSpecificOutput.sessionTitle = sessionExtras.sessionTitle;
   if (sessionExtras.watchPaths) hookSpecificOutput.watchPaths = sessionExtras.watchPaths;
   process.stdout.write(JSON.stringify({ hookSpecificOutput }));
@@ -150,8 +146,7 @@ const SESSION_TITLE_MAX_CHARS = 60;
 
 function buildSessionTitle(source, presetTitle, root, digest) {
   if (!TITLE_SOURCES.has(source)) return null;
-  // input.session_title carries a title the user set explicitly (--name /
-  // /rename) — never overwrite one of those.
+  // Never overwrite a title the user set explicitly (--name / /rename).
   if (typeof presetTitle === 'string' && presetTitle.trim().length > 0) return null;
   const fromDigest = digest && typeof digest === 'object' ? digest : {};
   const project = String(fromDigest.project || '').trim() || path.basename(root);
@@ -315,10 +310,8 @@ function main() {
     if (input && typeof input.source === 'string') {
       source = input.source;
     }
-    // source "fork" (a session forked via --fork-session / /fork / /branch)
-    // behaves like "startup" everywhere below — only "compact" gets special
-    // handling. Before Claude Code v2.1.214 forked sessions reported source
-    // "resume", so nothing here keys off "fork" beyond the title set.
+    // source "fork" behaves like "startup" below (nothing keys off it beyond
+    // the title set); before v2.1.214 forked sessions reported "resume".
     if (input && typeof input.session_title === 'string') {
       presetSessionTitle = input.session_title;
     }
@@ -471,7 +464,6 @@ function main() {
     + bodySections.join('\n\n').length
     + 400;
   const fitted = fitToCeiling(sectionTexts, getMaxInject(), framingOverhead);
-
   bodySections.push(fitted.join('\n\n'));
 
   const marker = withheld.length > 0 ? MARKER_PARTIAL : MARKER_FULL;
@@ -492,13 +484,9 @@ function main() {
   // exact prediction, assert the invariant on the finished string: the ceiling
   // is a promise about what lands in context, so it holds unconditionally.
   const ceiling = getMaxInject();
-  let payload = sections.join('\n');
-  if (payload.length > ceiling) {
-    const note = '\n[truncated at the injection ceiling — read HANDOFF.md or run /handoff-resume]';
-    payload = payload.slice(0, Math.max(0, ceiling - note.length)) + note;
-  }
-
-  finish(payload);
+  const payload = sections.join('\n');
+  const note = '\n[truncated at the injection ceiling — read HANDOFF.md or run /handoff-resume]';
+  finish(payload.length > ceiling ? payload.slice(0, Math.max(0, ceiling - note.length)) + note : payload);
 }
 
 try {
