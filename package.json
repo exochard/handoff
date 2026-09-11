@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "test": "node tests/run-all.js && node scripts/check-version-freshness.js",
-    "benchmark": "node benchmark/run-benchmark.js",
+    "benchmark": "node benchmark/run-benchmark.js && node benchmark/run-compounding-benchmark.js",
     "check-version": "node scripts/check-version-freshness.js"
   },
   "engines": {
