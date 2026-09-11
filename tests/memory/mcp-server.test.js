@@ -116,7 +116,7 @@ async function main() {
     }
   });
 
-  await test('notifications produce no response; tools/list exposes the five memory tools', async () => {
+  await test('notifications produce no response; tools/list exposes the six memory tools', async () => {
     const client = startClient(env);
     try {
       client.notify('notifications/initialized', {});
@@ -125,6 +125,7 @@ async function main() {
       assert.deepStrictEqual(names, [
         'memory_confirm',
         'memory_forget',
+        'memory_link',
         'memory_recall',
         'memory_remember',
         'memory_status',
@@ -236,6 +237,45 @@ async function main() {
 
       const unknownTool = await client.request('tools/call', { name: 'memory_nope', arguments: {} });
       assert.strictEqual(unknownTool.result.isError, true);
+    } finally {
+      await client.stop();
+    }
+  });
+
+  await test('memory_link curates an association and recall surfaces it as provenance', async () => {
+    const client = startClient(env);
+    try {
+      const a = JSON.parse((await client.request('tools/call', {
+        name: 'memory_remember',
+        arguments: { subject: 'Link anchor', content: 'quixoticanchor unique', project: 'demo' },
+      })).result.content[0].text).remembered;
+      const b = JSON.parse((await client.request('tools/call', {
+        name: 'memory_remember',
+        arguments: { subject: 'Link target', content: 'isolatedtarget unique', project: 'demo' },
+      })).result.content[0].text).remembered;
+
+      const linked = await client.request('tools/call', {
+        name: 'memory_link',
+        arguments: { a: a.id, b: b.id },
+      });
+      const link = JSON.parse(linked.result.content[0].text).linked;
+      assert.strictEqual(link.kind, 'curated');
+      assert.strictEqual(link.strength, 1);
+
+      const recalled = await client.request('tools/call', {
+        name: 'memory_recall',
+        arguments: { query: 'quixoticanchor', project: 'demo' },
+      });
+      const text = recalled.result.content[0].text;
+      assert.ok(text.includes('Link target'), 'associated memory merges into recall');
+      assert.ok(text.includes('via association'), 'and is labeled as such');
+
+      const badId = await client.request('tools/call', {
+        name: 'memory_link',
+        arguments: { a: a.id, b: 'fact-99999' },
+      });
+      assert.strictEqual(badId.result.isError, true);
+      assert.ok(badId.result.content[0].text.includes('unknown memory id'));
     } finally {
       await client.stop();
     }

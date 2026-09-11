@@ -21,7 +21,14 @@
  * the mechanical choice documented in the README. A pattern may carry a
  * verify_command, which the playbook layer (playbooks.js) picks up for
  * promotion.
+ *
+ * Every successful write also seeds associative links (links.js):
+ * idf-weighted rare-term overlap, shared file paths, and shared entities
+ * between the new row and the live corpus. Seeding is best-effort and
+ * deterministic — a link failure must never break the write itself.
  */
+
+const links = require('./links.js');
 
 function isoNow(now) {
   if (now === undefined || now === null) return new Date().toISOString();
@@ -37,6 +44,18 @@ function normalizeSubject(subject) {
 
 function isLiveFact(fact) {
   return !fact.forgotten;
+}
+
+/**
+ * Seed associative links for a freshly written row. Best-effort by
+ * contract: link computation must never fail the write it follows.
+ */
+function seedQuietly(store, kind, row, at) {
+  try {
+    return links.seedFor(store, { kind, row }, at);
+  } catch {
+    return [];
+  }
 }
 
 /** Facts matching subject+project that are neither forgotten nor superseded. */
@@ -65,6 +84,8 @@ function recordEpisode(store, fields = {}) {
     source: fields.source || 'manual',
     notes: fields.notes || '',
   });
+  seedQuietly(store, 'episode', episode, at);
+  return episode;
 }
 
 /**
@@ -101,6 +122,7 @@ function recordFact(store, fields = {}) {
     valid_from: validFrom,
     valid_to: fields.valid_to !== undefined ? (fields.valid_to === null ? null : isoNow(fields.valid_to)) : null,
   });
+  seedQuietly(store, 'fact', fact, at);
   return { fact, superseded };
 }
 
@@ -124,7 +146,7 @@ function recordPattern(store, fields = {}) {
   if (!existing) {
     const success = addedSuccess || (addedFail ? 0 : 1);
     const fail = addedFail;
-    return store.insertPattern({
+    const pattern = store.insertPattern({
       project: fields.project === undefined ? null : fields.project,
       fingerprint: fields.fingerprint,
       kind: fields.kind || 'worked',
@@ -135,11 +157,13 @@ function recordPattern(store, fields = {}) {
       confidence: patternConfidence(success, fail),
       verify_command: fields.verify_command !== undefined ? fields.verify_command : null,
     });
+    seedQuietly(store, 'pattern', pattern, at);
+    return pattern;
   }
 
   const success = existing.success_count + addedSuccess;
   const fail = existing.fail_count + addedFail;
-  return store.updatePattern(existing.id, {
+  const pattern = store.updatePattern(existing.id, {
     kind: fields.kind || existing.kind,
     content: fields.content || existing.content,
     success_count: success,
@@ -149,6 +173,8 @@ function recordPattern(store, fields = {}) {
     project: fields.project === undefined ? existing.project : fields.project,
     verify_command: fields.verify_command !== undefined ? fields.verify_command : existing.verify_command,
   });
+  seedQuietly(store, 'pattern', pattern, at);
+  return pattern;
 }
 
 /**

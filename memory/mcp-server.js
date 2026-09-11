@@ -28,6 +28,8 @@
 const path = require('path');
 const { openStore } = require('./store.js');
 const capture = require('./capture.js');
+const links = require('./links.js');
+const { idKind } = require('./rows.js');
 const { recall, formatForInjection, HALF_LIFE_DAYS } = require('./recall.js');
 
 const PROTOCOL_VERSION = '2025-06-18';
@@ -78,6 +80,23 @@ const TOOLS = [
         confidence: { type: 'number', description: 'Initial confidence in [0, 1] (default 0.8).' },
       },
       required: ['subject', 'content'],
+    },
+  },
+  {
+    name: 'memory_link',
+    description:
+      'Create or strengthen an association between two memory ids (fact-*, ep-*, pat-*, pb-*). ' +
+      'Curated links (default) are agent-authored and stronger than mechanically seeded ones; ' +
+      'kinds same-entity, same-file, and co-occurs are normally seeded automatically at write time.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        a: { type: 'string', description: 'First memory id.' },
+        b: { type: 'string', description: 'Second memory id.' },
+        kind: { type: 'string', enum: ['same-entity', 'same-file', 'co-occurs', 'curated'], description: "Defaults to 'curated'." },
+        strength: { type: 'number', description: 'Link strength in [0, 1] (default 1).' },
+      },
+      required: ['a', 'b'],
     },
   },
   {
@@ -162,6 +181,24 @@ function dispatchTool(store, name, args = {}) {
         remembered: fact,
         superseded: superseded ? { id: superseded.id, subject: superseded.subject, content: superseded.content } : null,
       });
+    }
+    case 'memory_link': {
+      const a = requireString(args, 'a');
+      const b = requireString(args, 'b');
+      if (a === b) throw new Error('a and b must differ');
+      const kind = args.kind === undefined ? 'curated' : args.kind;
+      const strength = args.strength === undefined ? 1 : Number(args.strength);
+      for (const id of [a, b]) {
+        const kindName = idKind(id);
+        const row = kindName === 'fact' ? store.getFact(id)
+          : kindName === 'episode' ? store.getEpisode(id)
+          : kindName === 'pattern' ? store.getPattern(id)
+          : kindName === 'playbook' ? store.getPlaybook(id)
+          : null;
+        if (!row) throw new Error(`unknown memory id: ${id}`);
+      }
+      const link = links.curate(store, a, b, { kind, strength, now: new Date().toISOString() });
+      return jsonResult({ linked: link });
     }
     case 'memory_forget': {
       const id = typeof args.id === 'string' && args.id.trim() !== '' ? args.id.trim() : undefined;

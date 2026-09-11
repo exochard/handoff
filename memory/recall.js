@@ -31,9 +31,17 @@
 
 const { tokenize } = require('./tokenize.js');
 const { effectiveConfidence, HALF_LIFE_DAYS } = require('./decay.js');
+const links = require('./links.js');
 
 const SEARCH_KINDS = ['fact', 'episode', 'pattern', 'playbook'];
 const CANDIDATE_CAP = 50;
+
+function defaultFanout() {
+  const raw = process.env.HANDOFF_MEMORY_LINK_FANOUT;
+  if (raw === undefined || raw === '') return 8;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 8;
+}
 
 function dayStamp(iso) {
   const ms = Date.parse(iso);
@@ -113,7 +121,7 @@ function provenanceLine(row) {
  * as_of (Date | ISO string | YYYY-MM-DD): ask what was true at that time
  *   instead of what is true now.
  */
-function recall(store, { query, project = null, limit = 8, now = new Date(), as_of = null } = {}) {
+function recall(store, { query, project = null, limit = 8, now = new Date(), as_of = null, expand = true, maxDepth = 2, maxFanout = defaultFanout(), minStrength = 0.2 } = {}) {
   const tokens = tokenize(query);
   if (tokens.length === 0) return { results: [], tombstones: [], tokens };
 
@@ -158,6 +166,27 @@ function recall(store, { query, project = null, limit = 8, now = new Date(), as_
       normalized.score = round4(normalized.score * 0.25);
     }
     results.push(normalized);
+  }
+
+  // One multi-hop associative expansion: direct hits are seeds; follow
+  // links (strength-decayed, depth/fan-out capped) and merge neighbors into
+  // the ranking flagged viaAssociation. Associations never create
+  // tombstones and never resurrect demoted playbooks.
+  if (expand && results.length > 0) {
+    const associations = links.traverse(store, results.map((r) => r.id), { maxDepth, maxFanout, minStrength });
+    for (const info of associations.values()) {
+      const row = fetchRow(store, info.kind, info.id);
+      if (!row) continue;
+      if (info.kind === 'fact') {
+        if (row.forgotten || !isValidAt(row, asOfMs)) continue;
+        if ((as_of === null || row.valid_to === null) && isSuperseded(store, row)) continue;
+      }
+      if (info.kind === 'playbook' && row.status === 'demoted') continue;
+      const normalized = normalizeRow(store, { kind: info.kind, id: info.id, score: round4(info.strength) }, row, decayAt);
+      normalized.viaAssociation = true;
+      normalized.associationDepth = info.depth;
+      results.push(normalized);
+    }
   }
 
   results.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
