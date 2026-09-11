@@ -2,7 +2,10 @@
 
 A Claude Code plugin for carrying project progress across sessions without burning
 tokens re-deriving context every time you start fresh. Section-aware, mechanical-first,
-and verifies its own state instead of trusting it blindly.
+and verifies its own state instead of trusting it blindly. v3 adds what the continuity
+file alone couldn't: a cross-session memory expander that recalls what past sessions
+learned — push-based, provenance-labeled, measured — so work compounds instead of
+resetting.
 
 *(Note: the file this plugin reads and writes is `HANDOFF.md` — a deliberately
 tool-agnostic, self-explanatory name, like `README.md`. An unfamiliar reader who
@@ -190,13 +193,36 @@ Optional env vars:
   so once via the injected digest; every session after that, silent. See the env vars
   above to tune or disable it.
 
-## Memory core (v3, in development)
+## The memory expander (v3)
 
-A cross-session, cross-project, cross-tool memory layer is landing in `memory/`.
-It is deliberately NOT wired into the live hooks yet — the core lands tested
-and standalone first. One SQLite database at `~/.local/share/handoff/memory.db`
-(override the directory with `HANDOFF_MEMORY_DIR`) — deliberately outside
-`~/.claude` so Codex and other tools can share the same brain.
+v3 turns handoff from a continuity file into a **compounding memory system**:
+knowledge a session earns is recalled by the next session at the moment it
+acts — push-based, provenance-labeled, mechanically captured — instead of
+waiting to be searched. The motivation is one measured failure: the owner's
+`~/Brain` markdown vault, maintained for years, "feels identical to not
+having it." Passive pull-based memory is dead weight — a note you must
+remember to look up is a note that doesn't exist at the decision point. v3
+is the anti-vault: memory that arrives without being asked for, and a
+benchmark (below) that measures the difference instead of asserting it.
+
+One store at `~/.local/share/handoff/memory.db` (override the directory with
+`HANDOFF_MEMORY_DIR`) — deliberately outside `~/.claude` so Codex and other
+tools share the same brain. The store is wired into the live session
+lifecycle:
+
+- **SessionStart auto-recall.** A real `memory_recall` query (task-derived
+  tokens, not the whole file) runs before injection; matching memories ride
+  along under a provenance label (project, learned date, stored + effective
+  confidence), capped by a per-tier budget and the total 4000-char
+  `HANDOFF_MAX_INJECT_CHARS` ceiling. Nothing matching, nothing injected.
+  `HANDOFF_MEMORY=off` kills the tier entirely.
+- **Compaction-proof loop.** `PostCompact` re-grounds the session from the
+  store right after an auto-summary; `SessionEnd` captures the episode
+  mechanically and folds the agent-maintained `.handoff/notes.md` companion
+  into it. A session that gets compacted to death still leaves its
+  knowledge behind.
+- **Deliberate mid-task recall** rides the MCP server; `/handoff` and
+  `/handoff-resume` migrated to the skills/ layout alongside the hooks.
 
 **Storage backend — empirical decision, not a version-string guess.** The
 store probes Node's built-in `node:sqlite` at open time by requiring it and
@@ -264,20 +290,40 @@ named explicitly instead of papered over:
   point.
 
 **Model-authored notes** (Astra pattern) ride on episodes: `memory_note`
-appends timestamped observations to the current open episode, and the
-`.handoff/notes.md` companion file (agent-maintained mid-session; the
-instruction wiring lands with the hook integration) folds into the episode
-mechanically at session end. Note text is searchable like any other memory.
+appends timestamped observations to the current open episode; the
+`.handoff/notes.md` companion file (agent-maintained mid-session, instruction
+injected at SessionStart) folds into the episode mechanically at session
+end. Note text is searchable like any other memory.
+
+**The Brain import** (`memory/migrate.js --brain [dir]`) turns a passive
+markdown vault — `~/Brain` by default — into global facts with
+`brain:<vault-relative-path>` subjects, so a note can be superseded or
+forgotten cleanly by its exact path. The whole file body is the content; the
+vault stays the source of truth. Any source flag narrows the run to exactly
+the named sources; no flags imports the defaults it can find (cwd
+`HANDOFF.md` + `~/.claude/projects/*/memory/*.md`), content-hash idempotent,
+`--dry-run` to preview. Bulk imports run on a batch bracket (deferred index
+persistence on JSONL, one transaction on SQLite) with batch link seeding —
+an unbatched import re-serialized the whole token index per write, which
+measured as a hang.
+
+**The measured claim.** `npm run benchmark` now also runs the compounding
+benchmark: the same recurring tasks executed memory-wiped vs memory-pre-seeded
+on both backends. Current result: a wiped session recalls **0/7** known
+traps; a seeded session recalls **7/7** at a worst-case tax of **~679 chars
+(~170 tok est)** per session, far under the 4000-char ceiling — and both
+backends produce byte-identical numbers. Knowledge for a bounded per-session
+cost is the whole v3 argument; the benchmark exists so that claim can never
+quietly regress.
 
 `memory/mcp-server.js` exposes all of this over MCP stdio with a
 hand-rolled, zero-dependency JSON-RPC loop (initialize / tools/list /
 tools/call) — 11 tools, from `memory_recall` to `playbook_record_application`.
-`memory/migrate.js` seeds the store from an existing `HANDOFF.md` and from
-`~/.claude/projects/*/memory/*.md`, content-hash idempotent, `--dry-run` to
-preview. Like the hooks: zero LLM calls, zero network access — the single
+Like the hooks: zero LLM calls, zero network access — the single
 sanctioned subprocess is playbook verify commands, whitelisted and bounded —
 pinned by `tests/memory/no-network.test.js`. Known limits, honestly: link
-seeding is lexical (no embeddings — that's a deliberate zero-dep choice),
+seeding is lexical (no embeddings — that's a deliberate zero-dep choice;
+an optional local embeddings module is designed but unbuilt),
 as-of recall answers from recorded validity bounds (not reconstruction), and
 the pairwise duplicate scan stays within-project past 500 rows.
 
@@ -288,10 +334,12 @@ Zero runtime dependencies — the whole plugin is plain Node built-ins (`fs`, `p
 
 ```
 npm test          # runs tests/run-all.js — unit tests for hooks/scripts/lib/*.js
-                  # plus black-box spawnSync tests for every hook script
-npm run benchmark # runs benchmark/run-benchmark.js against small/medium/large
-                  # HANDOFF.md fixtures, comparing a flat inject-everything baseline
-                  # against section-aware tiered injection with real, measured char counts
+                  # plus black-box spawnSync tests for every hook script, then the
+                  # version-freshness gate
+npm run benchmark # runs benchmark/run-benchmark.js (injected-context tiering across
+                  # small/medium/large HANDOFF.md fixtures) AND
+                  # benchmark/run-compounding-benchmark.js (trap-avoidance recall and
+                  # injection overhead, memory-wiped vs pre-seeded, both backends)
 ```
 
 **On the token counts in the benchmark output:** char counts, spawn timing, and the
@@ -307,8 +355,9 @@ keep it standalone, offline, and zero-dependency like the rest of the plugin.
 
 ## Versioning
 
-Handoff is `2.1.0`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
-and `package.json` — all three must agree. See `CHANGELOG.md` for release history.
+Handoff is `3.0.0`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
+and `package.json` — all three must agree (a freshness gate in `scripts/check-version-freshness.js`
+enforces it). See `CHANGELOG.md` for release history.
 
 ## License
 

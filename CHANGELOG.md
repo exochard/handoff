@@ -2,6 +2,92 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.0.0 — 2026-09-11
+
+The memory-expander release. handoff stops being only a continuity file and
+becomes a compounding memory system: knowledge a session earns is recalled
+by the next session at the moment it acts — push-based, provenance-labeled,
+mechanically captured. The framing is one measured failure: a passive
+markdown vault, maintained for years, "feels identical to not having it."
+Memory that waits to be queried is dead weight; v3 is the anti-vault.
+
+### Added
+
+- **Cross-session memory core** (`memory/`), one store at
+  `~/.local/share/handoff/memory.db` — deliberately outside `~/.claude` so
+  Codex and other tools share the same brain. Hybrid storage: Node's
+  built-in `node:sqlite` + FTS5 probed empirically at open time (the probe
+  also catches no-FTS5 builds), pure-JS log-structured JSONL fallback
+  implementing the identical interface and ranking contract; the same
+  contract suite pins both backends so they cannot drift.
+  - **Four layers**: episodic (episodes; over-cap archiving, never silent
+    deletion), semantic (facts with 30-day-half-life confidence decay
+    computed at read time, supersession as a chain — never an overwrite —
+    and tombstoned forgets), procedural (patterns upserted by fingerprint
+    with mechanical success/fail confidence), and working memory (the
+    existing `.handoff/checkpoint.json` contract, untouched).
+  - **Five compounding layers**: bi-temporal facts (`as_of` recall —
+    "what was true at T"), associative links (A-MEM-style, idf-weighted
+    rare-term/file/entity seeding, strength-decayed 2-hop expansion in
+    recall, agent-curated edges), playbooks (worked patterns promote to
+    candidate playbooks and verify mechanically — the environment's verdict
+    overrides a claimed success — then promote candidate → verified, with
+    demotion on failure), failure-contrast recall (the procedure without
+    its known trap is half a memory), and a deterministic consolidation
+    engine (dry-run by default; exact duplicates merge automatically,
+    near-duplicates/contradictions/vague-times are report-only — the engine
+    never decides which of two contradictory facts is true).
+  - **Model-authored notes** (Astra pattern): `memory_note` appends to the
+    open episode; `.handoff/notes.md` folds into it mechanically at
+    session end.
+  - **Zero-dependency MCP server** (`memory/mcp-server.js`, 11 tools) over
+    hand-rolled JSON-RPC stdio for deliberate mid-task recall; zero LLM
+    calls and zero network access everywhere (`tests/memory/no-network.test.js`),
+    the one sanctioned subprocess being bounded, whitelisted playbook verify
+    commands.
+- **SessionStart memory auto-recall tier**: a real `memory_recall` query
+  (task-derived tokens) runs before injection; matches ride along with
+  provenance labels (project, learned date, stored + effective confidence)
+  under a per-tier budget and the total 4000-char ceiling. Nothing
+  matching, nothing injected. `HANDOFF_MEMORY=off` kills the tier.
+- **Compaction-proof loop**: `PostCompact` re-grounds from the store right
+  after an auto-summary; `SessionEnd` captures the episode mechanically
+  (including the notes fold). A session compacted to death still leaves its
+  knowledge behind.
+- **Brain import** (`memory/migrate.js --brain [dir]`): a markdown vault
+  (default `~/Brain`) imports as global facts with
+  `brain:<vault-relative-path>` subjects — supersede or forget a note
+  cleanly by its exact path. Any source flag narrows the run to exactly the
+  named sources; no flags imports the defaults (cwd `HANDOFF.md` +
+  `~/.claude/projects/*/memory/*.md`); content-hash idempotent; `--dry-run`
+  previews.
+- **Compounding benchmark** (`benchmark/run-compounding-benchmark.js`, in
+  `npm run benchmark`): the same recurring tasks run memory-wiped vs
+  memory-pre-seeded on both backends. Current result: wiped recalls 0/7
+  known traps; seeded recalls 7/7 at a worst-case tax of ~679 chars (~170
+  tok est) per session; both backends byte-identical.
+- `/handoff` and `/handoff-resume` migrated to the skills/ layout.
+
+### Fixed
+
+- **The bulk-import hang.** An unbatched import triggered ~11 backend
+  writes per fact (one upsert + up to ten link inserts), and the JSONL
+  backend re-serialized the entire token index to disk on every write —
+  O(N²) full-index writes, i.e. hours on a ~1450-fact corpus, observed as
+  `migrate.js --brain` hanging with zero output. Fixed with a batch
+  bracket on both backends (deferred index persistence on JSONL — the log
+  is authoritative and a stale index already rebuilds on open; one
+  transaction on SQLite, rollback on failure) plus batch link seeding
+  (`links.seedForBatch`, same df/n arithmetic as per-row seeding — pinned
+  by a tests/memory/links.test.js equivalence case). The import now
+  completes in <1s (JSONL) / ~10s (SQLite) for the full local corpus.
+
+### Docs
+
+- README rewritten for v3: the anti-vault framing, the wired lifecycle
+  (SessionStart recall, compaction-proof loop, skills migration), the
+  Brain import, and the benchmark's measured numbers.
+
 ## handoff 2.1.0 — 2026-09-11
 
 ### Added
