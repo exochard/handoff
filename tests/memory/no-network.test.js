@@ -76,16 +76,24 @@ test('no memory-core source file opens a network connection', () => {
   }
 });
 
-test('no memory-core source file spawns a subprocess or shell', () => {
-  // Bare exec-family calls only — regex .exec() and friends are methods, not shells.
-  const shellPattern = /(^|[^.\w])exec(?:File|FileSync|Sync)?\(/;
-  const spawnPattern = /(^|[^.\w])spawn(Sync)?\(/;
+// playbooks.js runs verify commands mechanically — that is the ONE
+// sanctioned subprocess in memory/, and it must stay local-only: the
+// command is the user's own verify command run via shell, never a
+// network or model call.
+const SPAWN_WHITELIST = new Set(['memory/playbooks.js']);
+
+test('only playbooks.js spawns subprocesses, and only via bounded spawnSync', () => {
   for (const file of files) {
+    const rel = path.relative(ROOT, file);
     const src = fs.readFileSync(file, 'utf8');
-    assert.ok(!/child_process/.test(src), `${path.relative(ROOT, file)} requires child_process`);
-    assert.ok(!shellPattern.test(src), `${path.relative(ROOT, file)} shells out`);
-    assert.ok(!spawnPattern.test(src), `${path.relative(ROOT, file)} spawns a process`);
+    const spawns = /child_process/.test(src) || /(^|[^.\w])spawn(Sync)?\(/.test(src);
+    if (!spawns) continue;
+    assert.ok(SPAWN_WHITELIST.has(rel), `${rel} spawns a subprocess; only playbooks.js may`);
+    assert.ok(/spawnSync\(/.test(src), `${rel} must use the synchronous, bounded spawn`);
+    assert.ok(/timeout:/.test(src), `${rel} must bound the subprocess with a timeout`);
   }
+  const pbSrc = fs.readFileSync(path.join(ROOT, 'memory', 'playbooks.js'), 'utf8');
+  assert.ok(/child_process/.test(pbSrc), 'playbooks.js is expected to spawn verify commands');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

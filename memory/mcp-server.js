@@ -29,6 +29,7 @@ const path = require('path');
 const { openStore } = require('./store.js');
 const capture = require('./capture.js');
 const links = require('./links.js');
+const playbooks = require('./playbooks.js');
 const { idKind } = require('./rows.js');
 const { recall, formatForInjection, HALF_LIFE_DAYS } = require('./recall.js');
 
@@ -97,6 +98,42 @@ const TOOLS = [
         strength: { type: 'number', description: 'Link strength in [0, 1] (default 1).' },
       },
       required: ['a', 'b'],
+    },
+  },
+  {
+    name: 'playbook_list',
+    description:
+      'List playbooks (procedures promoted from worked patterns), optionally filtered by project and/or status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Optional project filter.' },
+        status: { type: 'string', enum: ['candidate', 'verified', 'demoted'], description: 'Optional status filter.' },
+      },
+    },
+  },
+  {
+    name: 'playbook_get',
+    description: 'Get one playbook by id, including steps, verify command, tallies, and status.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Playbook id, e.g. pb-1.' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'playbook_record_application',
+    description:
+      'Record applying a playbook. When the playbook has a verify_command it runs mechanically ' +
+      '(bounded timeout, your cwd) and its result decides the outcome, overriding a claimed success. ' +
+      'Failures past fail_count > success_count/2 demote the playbook.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Playbook id, e.g. pb-1.' },
+        success: { type: 'boolean', description: 'Claimed outcome when no verify_command exists (default true).' },
+      },
+      required: ['id'],
     },
   },
   {
@@ -200,6 +237,27 @@ function dispatchTool(store, name, args = {}) {
       const link = links.curate(store, a, b, { kind, strength, now: new Date().toISOString() });
       return jsonResult({ linked: link });
     }
+    case 'playbook_list': {
+      const project = typeof args.project === 'string' && args.project.trim() !== '' ? args.project.trim() : undefined;
+      const status = typeof args.status === 'string' && args.status.trim() !== '' ? args.status.trim() : undefined;
+      return jsonResult({ playbooks: store.listPlaybooks({ project, status }) });
+    }
+    case 'playbook_get': {
+      const id = requireString(args, 'id');
+      const playbook = store.getPlaybook(id);
+      if (!playbook) return jsonResult({ playbook: null, notFound: id }, true);
+      return jsonResult({ playbook });
+    }
+    case 'playbook_record_application': {
+      const id = requireString(args, 'id');
+      const out = playbooks.recordApplication(store, id, {
+        success: args.success !== false,
+        cwd: process.cwd(),
+        now: new Date().toISOString(),
+      });
+      if (!out) return jsonResult({ applied: null, notFound: id }, true);
+      return jsonResult({ applied: out.playbook, verify: out.verify });
+    }
     case 'memory_forget': {
       const id = typeof args.id === 'string' && args.id.trim() !== '' ? args.id.trim() : undefined;
       const subject = typeof args.subject === 'string' && args.subject.trim() !== '' ? args.subject.trim() : undefined;
@@ -229,7 +287,13 @@ function dispatchTool(store, name, args = {}) {
         storeFile: store.dbFile || store.logFile || null,
         schemaVersion: store.schemaVersion(),
         counts: store.counts(),
+        playbooksByStatus: {
+          candidate: store.listPlaybooks({ status: 'candidate' }).length,
+          verified: store.listPlaybooks({ status: 'verified' }).length,
+          demoted: store.listPlaybooks({ status: 'demoted' }).length,
+        },
         halfLifeDays: HALF_LIFE_DAYS,
+        promotionMinSuccesses: playbooks.PROMOTION_MIN_SUCCESSES,
       });
     }
     default:

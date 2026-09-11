@@ -35,9 +35,10 @@ function test(name, fn) {
 }
 
 /** Minimal newline-delimited JSON-RPC client over a spawned stdio server. */
-function startClient(env) {
+function startClient(env, { cwd } = {}) {
   const child = spawn('node', [SERVER], {
     env: { ...process.env, ...env },
+    cwd: cwd || process.cwd(),
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let buffer = '';
@@ -116,7 +117,7 @@ async function main() {
     }
   });
 
-  await test('notifications produce no response; tools/list exposes the six memory tools', async () => {
+  await test('notifications produce no response; tools/list exposes the nine memory tools', async () => {
     const client = startClient(env);
     try {
       client.notify('notifications/initialized', {});
@@ -129,6 +130,9 @@ async function main() {
         'memory_recall',
         'memory_remember',
         'memory_status',
+        'playbook_get',
+        'playbook_list',
+        'playbook_record_application',
       ]);
       for (const tool of res.result.tools) {
         assert.strictEqual(tool.inputSchema.type, 'object');
@@ -279,6 +283,53 @@ async function main() {
     } finally {
       await client.stop();
     }
+  });
+
+  await test('playbook application over the wire: verify runs in the server cwd, failure demotes', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { openStore } = require(path.join(__dirname, '..', '..', 'memory', 'store.js'));
+    const markerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-mcp-pb-'));
+    fs.writeFileSync(path.join(markerDir, 'wire.marker'), 'ok');
+
+    // seed a candidate playbook directly into the shared store
+    const seed = openStore({ dir, backend: 'sqlite' });
+    const pb = seed.insertPlaybook({
+      name: 'Wire procedure', steps: 'check the wire marker',
+      verify_command: 'test -f wire.marker', status: 'candidate', created_at: new Date().toISOString(),
+    });
+    seed.close();
+
+    const client = startClient(env, { cwd: markerDir });
+    try {
+      const listed = await client.request('tools/call', { name: 'playbook_list', arguments: {} });
+      const listedIds = JSON.parse(listed.result.content[0].text).playbooks.map((p) => p.id);
+      assert.ok(listedIds.includes(pb.id));
+
+      const got = await client.request('tools/call', { name: 'playbook_get', arguments: { id: pb.id } });
+      assert.strictEqual(JSON.parse(got.result.content[0].text).playbook.name, 'Wire procedure');
+
+      const pass = await client.request('tools/call', {
+        name: 'playbook_record_application',
+        arguments: { id: pb.id, success: true },
+      });
+      const passOut = JSON.parse(pass.result.content[0].text);
+      assert.strictEqual(passOut.verify.passed, true);
+      assert.strictEqual(passOut.applied.status, 'verified');
+
+      fs.rmSync(path.join(markerDir, 'wire.marker'));
+      const fail = await client.request('tools/call', {
+        name: 'playbook_record_application',
+        arguments: { id: pb.id, success: true },
+      });
+      const failOut = JSON.parse(fail.result.content[0].text);
+      assert.strictEqual(failOut.verify.passed, false, 'verify failure overrides the claimed success');
+      assert.strictEqual(failOut.applied.fail_count, 1);
+    } finally {
+      await client.stop();
+    }
+    fs.rmSync(markerDir, { recursive: true, force: true });
   });
 
   await test('memory_status reports backend, store location, and counts', async () => {

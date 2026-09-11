@@ -29,6 +29,7 @@
  */
 
 const links = require('./links.js');
+const playbooks = require('./playbooks.js');
 
 function isoNow(now) {
   if (now === undefined || now === null) return new Date().toISOString();
@@ -158,6 +159,7 @@ function recordPattern(store, fields = {}) {
       verify_command: fields.verify_command !== undefined ? fields.verify_command : null,
     });
     seedQuietly(store, 'pattern', pattern, at);
+    playbooks.maybePromote(store, pattern, at);
     return pattern;
   }
 
@@ -174,6 +176,7 @@ function recordPattern(store, fields = {}) {
     verify_command: fields.verify_command !== undefined ? fields.verify_command : existing.verify_command,
   });
   seedQuietly(store, 'pattern', pattern, at);
+  playbooks.maybePromote(store, pattern, at);
   return pattern;
 }
 
