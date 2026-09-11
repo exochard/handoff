@@ -300,5 +300,81 @@ test('CLI: --dry-run prints a plan and creates no store files', () => {
   assert.ok(!fs.existsSync(storeDir), 'CLI dry-run must not create the store dir');
 });
 
+function writeBrainVault(root) {
+  fs.mkdirSync(path.join(root, 'projects', 'zeppelin'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'projects', 'zeppelin', 'overview.md'), '# Zeppelin\n\nThe zeppelin dashboard renders live telemetry.\n');
+  fs.writeFileSync(path.join(root, 'inbox.md'), 'scratch idea, not yet refined\n');
+  fs.writeFileSync(path.join(root, 'empty.md'), '');
+  fs.writeFileSync(path.join(root, 'notes.txt'), 'not markdown — must be ignored\n');
+}
+
+test('brain vault imports as global facts with brain:<relpath> subjects', () => {
+  const dir = mkdtemp();
+  const brain = path.join(dir, 'brain');
+  writeBrainVault(brain);
+  const store = openStore({ dir: path.join(dir, 'store'), backend: 'jsonl' });
+
+  const report = runImport({ store, brainDir: brain, now: NOW });
+  assert.strictEqual(report.facts, 2, 'two non-empty markdown files');
+  assert.strictEqual(report.skipped, 1, 'the empty file is skipped');
+  assert.strictEqual(report.errors.length, 0);
+
+  const overview = store.findFacts({ subject: 'brain:projects/zeppelin/overview', project: null });
+  assert.strictEqual(overview.length, 1);
+  assert.strictEqual(overview[0].project, null, 'global memory');
+  assert.ok(overview[0].content.includes('renders live telemetry'), 'whole body is the content');
+  assert.ok(store.findFacts({ subject: 'brain:inbox', project: null }).length === 1);
+  store.close();
+});
+
+test('brain import is idempotent and a missing dir skips cleanly', () => {
+  const dir = mkdtemp();
+  const brain = path.join(dir, 'brain');
+  writeBrainVault(brain);
+  const storeDir = path.join(dir, 'store');
+  const store = openStore({ dir: storeDir, backend: 'jsonl' });
+  runImport({ store, brainDir: brain, now: NOW });
+  store.close();
+
+  const reopened = openStore({ dir: storeDir, backend: 'jsonl' });
+  const again = runImport({ store: reopened, brainDir: brain, now: NOW });
+  assert.strictEqual(again.facts, 0);
+  assert.strictEqual(again.skipped, 3, 'all three files now dedupe (empty still skipped)');
+  reopened.close();
+
+  const missing = runImport({ store: null, brainDir: path.join(dir, 'no-such-vault'), now: NOW, dryRun: true });
+  assert.strictEqual(missing.facts, 0);
+  assert.strictEqual(missing.errors.length, 1);
+  assert.ok(/not found/.test(missing.errors[0]));
+});
+
+test('CLI: --brain defaults to ~/Brain but takes an explicit dir', () => {
+  const { spawnSync } = require('child_process');
+  const dir = mkdtemp();
+  const brain = path.join(dir, 'brain');
+  writeBrainVault(brain);
+  const storeDir = path.join(dir, 'cli-store');
+
+  const explicit = spawnSync(
+    process.execPath,
+    [path.join(__dirname, '..', '..', 'memory', 'migrate.js'),
+      '--brain', brain, '--dir', storeDir, '--backend', 'jsonl'],
+    { encoding: 'utf8', timeout: 10000, env: { ...process.env, HANDOFF_MEMORY_DIR: storeDir } }
+  );
+  assert.strictEqual(explicit.status, 0, explicit.stderr);
+  assert.strictEqual(JSON.parse(explicit.stdout).facts, 2);
+
+  const missing = spawnSync(
+    process.execPath,
+    [path.join(__dirname, '..', '..', 'memory', 'migrate.js'),
+      '--brain', path.join(dir, 'nope'), '--dir', storeDir, '--backend', 'jsonl'],
+    { encoding: 'utf8', timeout: 10000, env: { ...process.env, HANDOFF_MEMORY_DIR: storeDir } }
+  );
+  assert.strictEqual(missing.status, 0, 'missing vault exits cleanly');
+  const missingReport = JSON.parse(missing.stdout);
+  assert.strictEqual(missingReport.facts, 0);
+  assert.ok(/not found/.test(missingReport.errors[0]));
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

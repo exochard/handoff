@@ -95,6 +95,10 @@ function recordEpisode(store, fields = {}) {
  * points at the old row AND the old row's valid_to closes at the new row's
  * valid_from (the moment the replacement became true). The old content is
  * never overwritten in place. Returns { fact, superseded }.
+ *
+ * `seedLinks: false` defers associative-link seeding to the caller — the
+ * bulk importer uses this and then seeds all rows in one pass through
+ * links.seedForBatch (same links, O(N) instead of O(N^2)).
  */
 function recordFact(store, fields = {}) {
   const at = isoNow(fields.now);
@@ -123,7 +127,7 @@ function recordFact(store, fields = {}) {
     valid_from: validFrom,
     valid_to: fields.valid_to !== undefined ? (fields.valid_to === null ? null : isoNow(fields.valid_to)) : null,
   });
-  seedQuietly(store, 'fact', fact, at);
+  if (fields.seedLinks !== false) seedQuietly(store, 'fact', fact, at);
   return { fact, superseded };
 }
 

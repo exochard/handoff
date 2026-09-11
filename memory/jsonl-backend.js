@@ -36,6 +36,7 @@ const {
 } = require('./schema.js');
 const {
   searchTextFor,
+  corpusEntry,
   rowToEpisode,
   rowToFact,
   rowToPattern,
@@ -44,6 +45,7 @@ const {
 } = require('./rows.js');
 const { createTokenIndex } = require('./jsonl-index.js');
 const { rememberSeq, nextId, collectionOf } = require('./jsonl-ids.js');
+const { createBatchBracket } = require('./batch-bracket.js');
 
 function openJsonlStore(dir, reason) {
   const logFile = path.join(dir, 'memory.jsonl');
@@ -57,7 +59,15 @@ function openJsonlStore(dir, reason) {
   let lineCount = 0;
 
   const tokens = createTokenIndex(indexFile, SCHEMA_VERSION);
-  const { ref, indexRow, unindexRow, persistIndex } = tokens;
+  const { ref, indexRow, unindexRow } = tokens;
+
+  // Bulk writes (the importer) defer whole-index persistence to the outermost
+  // endBatch — per-write serialization is O(N^2) for an N-row import and
+  // measured as a hang. A failed batch never persists: the stale on-disk
+  // index then forces the designed rebuild-on-open (the log is authoritative).
+  const batch = createBatchBracket({ onLastEnd: (failed) => { if (!failed) persistNow(); } });
+  const persistNow = () => { tokens.persistIndex(lineCount); };
+  const persistMaybe = () => { if (!batch.active) persistNow(); };
 
   function appendLine(obj) {
     fs.appendFileSync(logFile, JSON.stringify(obj) + '\n', 'utf8');
@@ -115,7 +125,7 @@ function openJsonlStore(dir, reason) {
     unindexRow(kind, row.id);
     indexRow(kind, row);
     appendLine(row);
-    persistIndex(lineCount);
+    persistMaybe();
     return row;
   }
 
@@ -130,7 +140,15 @@ function openJsonlStore(dir, reason) {
 
     init() { /* state loaded at open */ },
 
-    close() { persistIndex(lineCount); },
+    close() { persistNow(); },
+
+    beginBatch() {
+      batch.begin();
+    },
+
+    endBatch({ failed = false } = {}) {
+      batch.end(failed);
+    },
 
     insertEpisode(ep) {
       validateEpisode(ep);
@@ -189,7 +207,7 @@ function openJsonlStore(dir, reason) {
       deleted.add(ref('episode', String(id)));
       unindexRow('episode', String(id));
       appendLine({ __op: 'archive', id: String(id), at: at || new Date().toISOString() });
-      persistIndex(lineCount);
+      persistMaybe();
       return rowToEpisode(existing);
     },
 
@@ -204,7 +222,7 @@ function openJsonlStore(dir, reason) {
       deleted.add(ref('episode', String(id)));
       unindexRow('episode', String(id));
       appendLine({ __op: 'delete', kind: 'episode', id: String(id) });
-      persistIndex(lineCount);
+      persistMaybe();
       return existing;
     },
 
@@ -297,7 +315,7 @@ function openJsonlStore(dir, reason) {
       deleted.add(ref('pattern', String(id)));
       unindexRow('pattern', String(id));
       appendLine({ __op: 'delete', kind: 'pattern', id: String(id) });
-      persistIndex(lineCount);
+      persistMaybe();
       return existing;
     },
 
@@ -339,18 +357,7 @@ function openJsonlStore(dir, reason) {
       const out = [];
       for (const [kind, rows] of Object.entries(state)) {
         for (const row of rows.values()) {
-          out.push({
-            kind, id: row.id, project: row.project,
-            forgotten: kind === 'fact' ? row.forgotten === 1 : false,
-            label: kind === 'fact' ? row.subject
-              : kind === 'episode' ? row.goal
-              : kind === 'pattern' ? row.content
-              : row.name,
-            createdAt: kind === 'episode' ? row.started_at
-              : kind === 'pattern' ? row.last_seen_at
-              : row.created_at,
-            text: searchTextFor(kind, row),
-          });
+          out.push(corpusEntry(kind, row, searchTextFor(kind, row)));
         }
       }
       return out;
@@ -369,7 +376,7 @@ function openJsonlStore(dir, reason) {
       links.set(row.id, row);
       deleted.delete(ref('link', row.id));
       appendLine(row);
-      persistIndex(lineCount);
+      persistMaybe();
       return rowToLink(row);
     },
 
@@ -402,7 +409,7 @@ function openJsonlStore(dir, reason) {
       const next = { ...row, strength };
       links.set(next.id, next);
       appendLine(next);
-      persistIndex(lineCount);
+      persistMaybe();
       return rowToLink(next);
     },
 

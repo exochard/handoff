@@ -27,9 +27,11 @@ const {
   validateLink,
   validatePlaybook,
 } = require('./schema.js');
+const { createBatchBracket } = require('./batch-bracket.js');
 const {
   idKind,
   searchTextFor,
+  corpusEntry,
   rowToEpisode,
   rowToFact,
   rowToPattern,
@@ -137,6 +139,14 @@ function openSqliteStore(dir, reason) {
     stmts.ftsInsert.run(searchTextFor(kind, row), kind, row.id);
   }
 
+  // Bulk writes (the importer) run in one transaction instead of
+  // autocommitting (and fsyncing) every statement; the outermost endBatch
+  // commits, or rolls everything back if any bracketed section failed.
+  const batch = createBatchBracket({
+    onFirstBegin: () => db.exec('BEGIN'),
+    onLastEnd: (failed) => db.exec(failed ? 'ROLLBACK' : 'COMMIT'),
+  });
+
   const store = {
     backend: 'sqlite',
     dir,
@@ -144,6 +154,14 @@ function openSqliteStore(dir, reason) {
     reason,
 
     init() { /* schema created at open */ },
+
+    beginBatch() {
+      batch.begin();
+    },
+
+    endBatch({ failed = false } = {}) {
+      batch.end(failed);
+    },
 
     close() {
       try { db.close(); } catch { /* already closed */ }
@@ -368,13 +386,7 @@ function openSqliteStore(dir, reason) {
         for (const r of table.all()) {
           const row = getRaw(kind, r.id);
           if (!row) continue;
-          out.push({
-            kind, id: r.id, project: r.project,
-            forgotten: kind === 'fact' ? r.forgotten === 1 : false,
-            label: r.label,
-            createdAt: r.createdAt,
-            text: searchTextFor(kind, row),
-          });
+          out.push(corpusEntry(kind, row, searchTextFor(kind, row)));
         }
       }
       return out;

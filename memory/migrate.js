@@ -20,6 +20,12 @@
  *     enough to use as a project label; global scope is the honest choice.
  *     MEMORY.md index files are skipped — importing them would duplicate
  *     the individual memory files they link to.
+ *   Markdown vaults (the owner's ~/Brain by default; --brain [dir]) -> global
+ *     facts with provenance subject 'brain:<vault-relative-path>' (extension
+ *     dropped), so a note can be superseded or forgotten cleanly by that
+ *     exact subject. The whole file body is the content — the vault is the
+ *     source of truth, nothing is summarized. A missing directory is a clean
+ *     skip message, not an error.
  *
  * Idempotency is content-hash dedupe: re-running imports nothing already
  * present with identical content (including tombstoned facts — an import
@@ -31,8 +37,14 @@
  * nothing; when no store exists yet it plans against an empty one. It must
  * never create store files.
  *
+ * Source scoping: with no source flags the run imports every default it
+ * can find (cwd HANDOFF.md + ~/.claude/projects). Any source flag narrows
+ * the run to exactly the named sources — `--brain [dir]` alone imports
+ * only the vault (defaulting to ~/Brain), never the ambient corpora.
+ *
  * Usage: node memory/migrate.js [--dry-run] [--handoff <path>]
- *          [--claude-projects <dir>] [--dir <storeDir>] [--backend <name>]
+ *          [--claude-projects <dir>] [--brain [dir]] [--dir <storeDir>]
+ *          [--backend <name>]
  */
 
 const fs = require('fs');
@@ -245,9 +257,60 @@ function planClaudeMemory(store, projectsDir) {
   return planned;
 }
 
+function walkMarkdownFiles(dir, out = []) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkMarkdownFiles(full, out);
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
+/**
+ * Import a markdown vault (the owner's ~/Brain by default) as global facts.
+ * Provenance subject is 'brain:<vault-relative-path>' (extension dropped)
+ * so a note can be superseded or forgotten cleanly by that exact subject.
+ * The whole file body is the content (capped) — the vault IS the source of
+ * truth, nothing is summarized. A missing directory is a clean skip, not
+ * an error: an import source that was never there imports nothing.
+ */
+function planBrain(store, brainDir) {
+  const planned = { facts: [], skipped: 0, files: 0 };
+  if (!fs.existsSync(brainDir)) {
+    planned.missing = true;
+    return planned;
+  }
+  for (const file of walkMarkdownFiles(brainDir)) {
+    planned.files += 1;
+    const rel = path.relative(brainDir, file).replace(/\\/g, '/').replace(/\.md$/, '');
+    const subject = `brain:${rel}`;
+    const content = cap(fs.readFileSync(file, 'utf8'), CONTENT_CAP);
+    if (content.trim() === '') {
+      planned.skipped += 1;
+      continue;
+    }
+    const existing = store ? store.findFacts({ subject, project: null }) : [];
+    if (existing.some((f) => f.content === content)) {
+      planned.skipped += 1;
+      continue;
+    }
+    planned.facts.push({ kind: 'fact', subject, content, project: null });
+  }
+  return planned;
+}
+
 // --- apply: writes (skipped entirely under dryRun) ---
 
-function runImport({ store, handoffPath = null, claudeProjectsDir = null, now = new Date().toISOString(), dryRun = false } = {}) {
+function runImport({ store, handoffPath = null, claudeProjectsDir = null, brainDir = null, now = new Date().toISOString(), dryRun = false } = {}) {
   const report = {
     dryRun,
     episodes: 0,
@@ -259,58 +322,101 @@ function runImport({ store, handoffPath = null, claudeProjectsDir = null, now = 
 
   const handoff = handoffPath ? planHandoff(store, handoffPath, now) : null;
   const claude = claudeProjectsDir ? planClaudeMemory(store, claudeProjectsDir) : null;
+  const brain = brainDir ? planBrain(store, brainDir) : null;
 
   if (handoff) {
     if (handoff.error) report.errors.push(`HANDOFF.md: ${handoff.error}`);
     report.skipped += handoff.skipped;
   }
   if (claude) report.skipped += claude.skipped;
+  if (brain) {
+    report.skipped += brain.skipped;
+    if (brain.missing) report.errors.push(`brain: directory not found: ${brainDir} (skipped)`);
+  }
 
   if (dryRun) {
     report.episodes = handoff && handoff.episode ? 1 : 0;
-    report.facts = (handoff ? handoff.facts.length : 0) + (claude ? claude.facts.length : 0);
+    report.facts = (handoff ? handoff.facts.length : 0)
+      + (claude ? claude.facts.length : 0)
+      + (brain ? brain.facts.length : 0);
     report.patterns = handoff ? handoff.patterns.length : 0;
     return report;
   }
 
-  if (handoff && handoff.episode) {
-    store.insertEpisode(handoff.episode);
-    report.episodes = 1;
-  }
-  for (const f of [...(handoff ? handoff.facts : []), ...(claude ? claude.facts : [])]) {
-    capture.recordFact(store, {
-      kind: f.kind,
-      subject: f.subject,
-      content: f.content,
-      project: f.project,
-      confidence: IMPORT_CONFIDENCE,
-      now,
-    });
-    report.facts += 1;
-  }
-  for (const p of handoff ? handoff.patterns : []) {
-    store.insertPattern({
-      project: p.project,
-      fingerprint: p.fingerprint,
-      kind: p.kind,
-      content: p.content,
-      success_count: 0,
-      fail_count: 1,
-      last_seen_at: now,
-      confidence: 0,
-    });
-    report.patterns += 1;
+  // Bulk writes: without a batch bracket, every recorded fact re-pays the
+  // backend's per-write durability cost (jsonl re-serializes the whole
+  // token index; sqlite autocommits) — an O(N^2) import that measured as a
+  // hang on a ~1450-fact ~/.claude/projects corpus. Link seeding is
+  // deferred the same way: per-fact seeding re-tokenizes the corpus per
+  // write; links.seedForBatch seeds all rows against the final corpus in
+  // one pass (same strengths as per-row seeding; see links.js).
+  const links = require('./links.js');
+  const seededRows = [];
+  const canBatch = store && typeof store.beginBatch === 'function';
+  if (canBatch) store.beginBatch();
+  let batchFailed = false;
+  try {
+    if (handoff && handoff.episode) {
+      store.insertEpisode(handoff.episode);
+      report.episodes = 1;
+    }
+    for (const f of [
+      ...(handoff ? handoff.facts : []),
+      ...(claude ? claude.facts : []),
+      ...(brain ? brain.facts : []),
+    ]) {
+      const { fact } = capture.recordFact(store, {
+        kind: f.kind,
+        subject: f.subject,
+        content: f.content,
+        project: f.project,
+        confidence: IMPORT_CONFIDENCE,
+        now,
+        seedLinks: false,
+      });
+      seededRows.push({ kind: 'fact', row: fact });
+      report.facts += 1;
+    }
+    for (const p of handoff ? handoff.patterns : []) {
+      store.insertPattern({
+        project: p.project,
+        fingerprint: p.fingerprint,
+        kind: p.kind,
+        content: p.content,
+        success_count: 0,
+        fail_count: 1,
+        last_seen_at: now,
+        confidence: 0,
+      });
+      report.patterns += 1;
+    }
+    try {
+      links.seedForBatch(store, seededRows, now);
+    } catch (err) {
+      // Best-effort by contract: a link failure never breaks the import.
+      report.errors.push(`link seeding: ${err.message}`);
+    }
+  } catch (err) {
+    batchFailed = true;
+    throw err;
+  } finally {
+    if (canBatch) store.endBatch({ failed: batchFailed });
   }
   return report;
 }
 
 function parseArgs(argv) {
-  const opts = { dryRun: false, handoff: null, claudeProjects: null, dir: null, backend: null };
+  const opts = { dryRun: false, handoff: null, claudeProjects: null, brain: null, dir: null, backend: null };
   for (let i = 2; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--dry-run') opts.dryRun = true;
     else if (arg === '--handoff') opts.handoff = argv[++i];
     else if (arg === '--claude-projects') opts.claudeProjects = argv[++i];
+    else if (arg === '--brain') {
+      // `--brain` alone imports the default ~/Brain vault; `--brain <dir>`
+      // imports an explicit directory.
+      opts.brain = argv[i + 1] !== undefined && !argv[i + 1].startsWith('--') ? argv[++i] : path.join(os.homedir(), 'Brain');
+    }
     else if (arg === '--dir') opts.dir = argv[++i];
     else if (arg === '--backend') opts.backend = argv[++i];
     else throw new Error(`unknown argument: ${arg}`);
@@ -320,8 +426,15 @@ function parseArgs(argv) {
 
 function main() {
   const opts = parseArgs(process.argv);
-  const handoffPath = opts.handoff || path.join(process.cwd(), 'HANDOFF.md');
-  const claudeProjects = opts.claudeProjects || path.join(os.homedir(), '.claude', 'projects');
+  // Source scoping: any explicit source flag (--handoff / --claude-projects /
+  // --brain) narrows the run to exactly the given sources. With no source
+  // flags at all, the run imports the defaults it can find: the cwd's
+  // HANDOFF.md and ~/.claude/projects. The brain vault is always an
+  // explicit opt-in — `--brain` alone means "the vault only".
+  const anySource = Boolean(opts.handoff || opts.claudeProjects || opts.brain);
+  const handoffPath = opts.handoff || (anySource ? null : path.join(process.cwd(), 'HANDOFF.md'));
+  const claudeProjects = opts.claudeProjects
+    || (anySource ? null : path.join(os.homedir(), '.claude', 'projects'));
 
   // Dry-run against a not-yet-existing store must not create it.
   let store = null;
@@ -331,8 +444,9 @@ function main() {
 
   const report = runImport({
     store,
-    handoffPath: fs.existsSync(handoffPath) ? handoffPath : null,
+    handoffPath: handoffPath && fs.existsSync(handoffPath) ? handoffPath : null,
     claudeProjectsDir: claudeProjects,
+    brainDir: opts.brain,
     dryRun: opts.dryRun,
   });
   console.log(JSON.stringify(report, null, 2));
@@ -348,4 +462,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { runImport, planHandoff, planClaudeMemory, parseMemoryFile, contentHash };
+module.exports = { runImport, planHandoff, planClaudeMemory, planBrain, parseMemoryFile, contentHash };

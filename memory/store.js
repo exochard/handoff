@@ -27,6 +27,11 @@
  *
  *   init()                              create schema / load state
  *   close()
+ *   beginBatch() / endBatch({failed})   bracket bulk writes (the importer):
+ *                                          jsonl defers index persistence,
+ *                                          sqlite uses one transaction;
+ *                                          endBatch rolls back / forces an
+ *                                          index rebuild when failed=true
  *   insertEpisode(ep)                   -> row (validated; ep.notes rides along)
  *   getEpisode(id) / deleteEpisode(id)  -> row | null  (real DELETE)
  *   findEpisodes({project, goal})       -> rows matching exactly (the

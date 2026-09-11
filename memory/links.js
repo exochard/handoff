@@ -137,6 +137,100 @@ function seedFor(store, { kind, row }, now) {
 }
 
 /**
+ * Batch link seeding: the fast path for bulk imports. Calling seedFor once
+ * per written row re-tokenizes the whole corpus every time — O(N) with a
+ * fat constant per write, O(N^2) for an N-row import. seedForBatch
+ * tokenizes the corpus ONCE and seeds every given row against the FINAL
+ * corpus state (self excluded) — arithmetically identical to running
+ * seedFor for each row after all rows are written: same df (a row's own
+ * tokens are already in the corpus), same n, same strengths. Deterministic
+ * and order-independent: same final corpus, same links. The equivalence is
+ * pinned by tests/memory/links.test.js.
+ *
+ * Precondition: every row in `items` must already be in the store (the
+ * batch reads the corpus via allSearchTexts()).
+ */
+function seedForBatch(store, items, now) {
+  const corpus = store.allSearchTexts().filter((c) => !c.forgotten);
+  const corpusTokens = new Map(); // id -> Set<token>
+  const df = new Map();
+  for (const entry of corpus) {
+    const toks = new Set(tokenize(entry.text));
+    corpusTokens.set(entry.id, toks);
+    for (const t of toks) df.set(t, (df.get(t) || 0) + 1);
+  }
+  // seedFor excludes the row from its corpus count then adds 1 for the row
+  // itself — over the full corpus (which includes the row) that is exactly
+  // corpus.length.
+  const n = corpus.length;
+  const created = [];
+
+  for (const { kind, row } of items) {
+    if (!row || !row.id) continue;
+    const newText = searchTextFor(kind, row);
+    const newTokens = tokenize(newText);
+    const newFiles = extractFilePaths(newText);
+    const newEntities = extractEntities(newText);
+
+    const candidates = new Map();
+    for (const entry of corpus) {
+      if (entry.id === row.id) continue; // never link a row to itself
+      const toks = corpusTokens.get(entry.id);
+      let mass = 0;
+      for (const t of newTokens) {
+        if (toks.has(t)) mass += smoothIdf(df.get(t) || 1, n);
+      }
+      const sharedFiles = newFiles.filter((f) => entry.text.includes(f)).length;
+      const sharedEntities = newEntities.filter((e) => entry.text.includes(e)).length;
+
+      let reason = null;
+      let score = 0;
+      if (sharedFiles > 0) {
+        reason = 'same-file';
+        score = SAME_FILE_STRENGTH + Math.min(0.2, (sharedFiles - 1) * 0.05);
+      } else if (sharedEntities > 0) {
+        reason = 'same-entity';
+        score = SAME_ENTITY_STRENGTH + Math.min(0.2, (sharedEntities - 1) * 0.05);
+      } else if (mass >= MIN_IDF_MASS) {
+        reason = 'co-occurs';
+        score = Math.min(1, mass / MASS_NORMALIZER);
+      }
+      if (!reason) continue;
+
+      const prev = candidates.get(entry.id);
+      if (!prev || prev.score < score) {
+        candidates.set(entry.id, { score: Math.min(1, score), reason });
+      }
+    }
+
+    const picked = [...candidates.entries()]
+      .sort((a, b) => (b[1].score - a[1].score) || a[0].localeCompare(b[0]))
+      .slice(0, MAX_SEED_LINKS);
+
+    for (const [otherId, { score, reason }] of picked) {
+      const kindName = reason;
+      const existing = store.getLink(row.id, otherId, kindName);
+      if (existing) {
+        if (score > existing.strength) {
+          created.push(store.updateLink(existing.id, { strength: Math.round(score * 10000) / 10000 }));
+        }
+        continue;
+      }
+      created.push(store.insertLink({
+        from_kind: kind,
+        from_id: row.id,
+        to_kind: idKind(otherId) || 'fact',
+        to_id: otherId,
+        kind: kindName,
+        strength: Math.round(score * 10000) / 10000,
+        created_at: now,
+      }));
+    }
+  }
+  return created;
+}
+
+/**
  * Strength-decayed multi-hop traversal from seed ids. Returns
  * Map<id, {id, kind, depth, strength}> where strength is the product of
  * link strengths along the best path found. Depth and fan-out are hard
@@ -197,6 +291,7 @@ function curate(store, a, b, { kind = 'curated', strength = 1, now } = {}) {
 
 module.exports = {
   seedFor,
+  seedForBatch,
   traverse,
   curate,
   extractFilePaths,

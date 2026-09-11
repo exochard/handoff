@@ -103,6 +103,38 @@ for (const backend of ['sqlite', 'jsonl']) {
     s2.close();
   });
 
+  test(`${backend}: seedForBatch matches per-row seedFor against the final corpus`, () => {
+    const ROWS = [
+      { subject: 'Batch A', content: 'quixotic zeppelin alpha', kind: 'fact' },
+      { subject: 'Batch B', content: 'zeppelin maintenance beta', kind: 'fact' },
+      { subject: 'Batch C', content: 'hooks/scripts/session-start.js quixotic', kind: 'fact' },
+      { subject: 'Batch D', content: 'hooks/scripts/session-start.js beta', kind: 'fact' },
+    ];
+    const build = () => {
+      const store = makeStore();
+      const items = ROWS.map((r) => ({
+        kind: 'fact',
+        row: capture.recordFact(store, { subject: r.subject, content: r.content, now: T0, seedLinks: false }).fact,
+      }));
+      return { store, items };
+    };
+    const shape = (store) => [...new Set(store.getLinksFor('fact-1').concat(
+      store.getLinksFor('fact-2'), store.getLinksFor('fact-3'), store.getLinksFor('fact-4'),
+    ).map((l) => `${l.from_id}->${l.to_id}:${l.kind}:${l.strength}`))].sort();
+
+    const seq = build();
+    for (const { kind, row } of seq.items) links.seedFor(seq.store, { kind, row }, T0);
+
+    const batch = build();
+    links.seedForBatch(batch.store, batch.items, T0);
+
+    assert.deepStrictEqual(shape(batch.store), shape(seq.store),
+      'batch seeding must produce the same links as per-row seeding against the final corpus');
+    assert.ok(shape(batch.store).length > 0, 'the fixture must actually seed links');
+    seq.store.close();
+    batch.store.close();
+  });
+
   test(`${backend}: write-time seeding happens through capture, capped per write`, () => {
     const store = makeStore();
     // Dilute the corpus so the hub/spoke term is genuinely rare in idf
