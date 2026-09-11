@@ -116,5 +116,43 @@ test('a single # (h1) line is not treated as a section heading', () => {
   assert.strictEqual(sections[0].heading, 'Goal');
 });
 
+// --- findSection: case-insensitive lookup with known-heading aliases ---
+
+const { findSection } = require(
+  path.join(__dirname, '..', '..', 'hooks', 'scripts', 'lib', 'sections.js')
+);
+
+test('findSection matches headings case-insensitively', () => {
+  const sections = parseSections('## Goal\n\nThe goal.\n');
+  assert.strictEqual(findSection(sections, 'GOAL'), 'The goal.');
+  assert.strictEqual(findSection(sections, 'goal'), 'The goal.');
+  assert.strictEqual(findSection(sections, '  Goal  '), 'The goal.');
+});
+
+test('findSection resolves known aliases: "Open Questions" === "Open Questions / Blockers"', () => {
+  const short = parseSections('## Open Questions\n\nWaiting on access.\n');
+  assert.strictEqual(findSection(short, 'Open Questions / Blockers'), 'Waiting on access.');
+
+  const canonical = parseSections('## Open Questions / Blockers\n\nWaiting on access.\n');
+  assert.strictEqual(findSection(canonical, 'Open Questions'), 'Waiting on access.');
+});
+
+test('findSection resolves other aliases ("Decisions", "Next Steps") both directions', () => {
+  const sections = parseSections('## Decisions\n\nUse SQLite.\n\n## Next Steps\n\nShip it.\n');
+  assert.strictEqual(findSection(sections, 'Decisions Made'), 'Use SQLite.');
+  assert.strictEqual(findSection(sections, 'Next Step'), 'Ship it.');
+});
+
+test('findSection returns "" for headings with no matching section or alias', () => {
+  const sections = parseSections('## Goal\n\nThe goal.\n');
+  assert.strictEqual(findSection(sections, 'Session Log'), '');
+  assert.strictEqual(findSection([], 'Goal'), '');
+});
+
+test('findSection never throws on non-array or empty input', () => {
+  assert.strictEqual(findSection(undefined, 'Goal'), '');
+  assert.strictEqual(findSection(null, 'Goal'), '');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

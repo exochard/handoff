@@ -21,12 +21,52 @@
  *
  * Used by hooks/scripts/session-start.js for section-aware tiering — see
  * that file for the policy of which sections get injected under what
- * conditions. This module only does the mechanical split; it has no
- * opinion about tiering, caps, or thresholds.
+ * conditions. This module only does the mechanical split and lookup; it
+ * has no opinion about tiering, caps, or thresholds.
  */
 
 const HEADING_RE = /^##\s+(.+?)\s*$/;
 const RULE_RE = /^---\s*$/;
+
+/**
+ * Known-heading alias map, normalized (lowercase, whitespace-collapsed)
+ * on both sides. A HANDOFF.md written by an older template, by hand, or by
+ * a differently-worded /handoff run may use the short form of a heading;
+ * the tiering policy asks for the canonical one. Matching a section must
+ * not fail (and fall through to "(not found in HANDOFF.md)") just because
+ * the file says "Open Questions" where the canonical template says
+ * "Open Questions / Blockers".
+ */
+const HEADING_ALIASES = {
+  'open questions': 'open questions / blockers',
+  'questions / blockers': 'open questions / blockers',
+  'decisions': 'decisions made',
+  'next steps': 'next step',
+  'not to retry': 'what not to retry',
+};
+
+function normalizeHeading(heading) {
+  return String(heading || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function canonicalHeading(heading) {
+  const normalized = normalizeHeading(heading);
+  return HEADING_ALIASES[normalized] || normalized;
+}
+
+/**
+ * Case-insensitive section lookup with alias resolution: finds the first
+ * section whose heading matches `heading` exactly (ignoring case/whitespace)
+ * or via a known alias. Returns the section's content, or '' when no
+ * section matches — callers render their own "(not found)" line.
+ */
+function findSection(sections, heading) {
+  const wanted = canonicalHeading(heading);
+  const found = (sections || []).find(
+    (s) => canonicalHeading(s.heading) === wanted
+  );
+  return found ? found.content : '';
+}
 
 function parseSections(body) {
   const text = typeof body === 'string' ? body : '';
@@ -54,4 +94,4 @@ function parseSections(body) {
   }));
 }
 
-module.exports = { parseSections };
+module.exports = { parseSections, findSection, canonicalHeading };
