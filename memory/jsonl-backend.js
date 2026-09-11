@@ -354,6 +354,13 @@ function openJsonlStore(dir, reason) {
           out.push({
             kind, id: row.id, project: row.project,
             forgotten: kind === 'fact' ? row.forgotten === 1 : false,
+            label: kind === 'fact' ? row.subject
+              : kind === 'episode' ? row.goal
+              : kind === 'pattern' ? row.content
+              : row.name,
+            createdAt: kind === 'episode' ? row.started_at
+              : kind === 'pattern' ? row.last_seen_at
+              : row.created_at,
             text: searchTextFor(kind, row),
           });
         }

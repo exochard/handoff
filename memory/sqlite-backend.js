@@ -104,10 +104,10 @@ function openSqliteStore(dir, reason) {
     countPatterns: db.prepare('SELECT COUNT(*) AS n FROM patterns'),
     countLinks: db.prepare('SELECT COUNT(*) AS n FROM links'),
     countPlaybooks: db.prepare('SELECT COUNT(*) AS n FROM playbooks'),
-    allFactsText: db.prepare("SELECT id, project, forgotten FROM facts"),
-    allEpisodesText: db.prepare('SELECT id, project FROM episodes'),
-    allPatternsText: db.prepare('SELECT id, project FROM patterns'),
-    allPlaybooksText: db.prepare('SELECT id, project FROM playbooks'),
+    allFactsText: db.prepare('SELECT id, project, forgotten, subject AS label, created_at AS createdAt FROM facts'),
+    allEpisodesText: db.prepare('SELECT id, project, goal AS label, started_at AS createdAt FROM episodes'),
+    allPatternsText: db.prepare('SELECT id, project, content AS label, last_seen_at AS createdAt FROM patterns'),
+    allPlaybooksText: db.prepare('SELECT id, project, name AS label, created_at AS createdAt FROM playbooks'),
   };
 
   function nextId(kind) {
@@ -357,7 +357,13 @@ function openSqliteStore(dir, reason) {
         for (const r of table.all()) {
           const row = getRaw(kind, r.id);
           if (!row) continue;
-          out.push({ kind, id: r.id, project: r.project, forgotten: kind === 'fact' ? r.forgotten === 1 : false, text: searchTextFor(kind, row) });
+          out.push({
+            kind, id: r.id, project: r.project,
+            forgotten: kind === 'fact' ? r.forgotten === 1 : false,
+            label: r.label,
+            createdAt: r.createdAt,
+            text: searchTextFor(kind, row),
+          });
         }
       }
       return out;

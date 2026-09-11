@@ -117,7 +117,7 @@ async function main() {
     }
   });
 
-  await test('notifications produce no response; tools/list exposes the nine memory tools', async () => {
+  await test('notifications produce no response; tools/list exposes the ten memory tools', async () => {
     const client = startClient(env);
     try {
       client.notify('notifications/initialized', {});
@@ -125,6 +125,7 @@ async function main() {
       const names = res.result.tools.map((t) => t.name).sort();
       assert.deepStrictEqual(names, [
         'memory_confirm',
+        'memory_consolidate',
         'memory_forget',
         'memory_link',
         'memory_recall',
@@ -330,6 +331,53 @@ async function main() {
       await client.stop();
     }
     fs.rmSync(markerDir, { recursive: true, force: true });
+  });
+
+  await test('memory_consolidate defaults to dry-run and applies safe ops on demand', async () => {
+    const client = startClient(env);
+    try {
+      // two identical facts, written directly past dedupe
+      for (let i = 0; i < 2; i += 1) {
+        await client.request('tools/call', {
+          name: 'memory_remember',
+          arguments: { subject: 'wire-dup-subject', content: 'wire duplicate zeppelin manifest', project: 'demo' },
+        });
+      }
+      // supersession made the second remember win; make a true duplicate via raw store
+      const { openStore } = require(path.join(__dirname, '..', '..', 'memory', 'store.js'));
+      const seed = openStore({ dir, backend: 'sqlite' });
+      const live = seed.findFacts({ subject: 'wire-dup-subject', project: 'demo' }).find((f) => !f.forgotten);
+      seed.insertFact({ ...live, id: undefined, created_at: '2026-09-10T00:00:00Z' });
+      seed.close();
+
+      const dry = await client.request('tools/call', { name: 'memory_consolidate', arguments: {} });
+      const dryReport = JSON.parse(dry.result.content[0].text);
+      assert.strictEqual(dryReport.dryRun, true, 'omitting dry_run defaults to safe');
+      assert.strictEqual(dryReport.duplicates.exact.length, 1);
+      assert.strictEqual(dryReport.duplicates.exact[0].removed.length, 2,
+        'the superseded v1 AND the raw-inserted copy are both older duplicates');
+      assert.strictEqual(dryReport.applied.mergedFacts, 0);
+
+      const applied = await client.request('tools/call', {
+        name: 'memory_consolidate',
+        arguments: { dry_run: false },
+      });
+      const appliedReport = JSON.parse(applied.result.content[0].text);
+      assert.strictEqual(appliedReport.applied.mergedFacts, 2, 'both older copies merge into the newest');
+      const mergedIds = new Set(appliedReport.applied.mergedFactIds);
+      for (const pair of appliedReport.duplicates.similar) {
+        assert.ok(!mergedIds.has(pair.a.id) && !mergedIds.has(pair.b.id),
+          'merged rows never linger in the similar report');
+      }
+
+      const again = await client.request('tools/call', {
+        name: 'memory_consolidate',
+        arguments: { dry_run: false },
+      });
+      assert.strictEqual(JSON.parse(again.result.content[0].text).applied.mergedFacts, 0, 'idempotent over the wire');
+    } finally {
+      await client.stop();
+    }
   });
 
   await test('memory_status reports backend, store location, and counts', async () => {

@@ -31,6 +31,7 @@ const capture = require('./capture.js');
 const links = require('./links.js');
 const playbooks = require('./playbooks.js');
 const contrastModule = require('./contrast.js');
+const consolidateModule = require('./consolidate.js');
 const { idKind } = require('./rows.js');
 const { recall, formatForInjection, HALF_LIFE_DAYS } = require('./recall.js');
 
@@ -139,6 +140,21 @@ const TOOLS = [
         success: { type: 'boolean', description: 'Claimed outcome when no verify_command exists (default true).' },
       },
       required: ['id'],
+    },
+  },
+  {
+    name: 'memory_consolidate',
+    description:
+      'Run the deterministic consolidation sweep: exact-duplicate merging and episode-cap archiving ' +
+      'are the only mutations, and only when dry_run is false; near-duplicate candidates, contradiction ' +
+      'candidates, and vague-time references are report-only for a later judgment pass. ' +
+      'Idempotent — safe operations do not re-fire.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        dry_run: { type: 'boolean', description: 'Report without mutating (default true — the safe default).' },
+        episode_cap: { type: 'number', description: 'Live-episode cap before archiving kicks in (default 500 or HANDOFF_MEMORY_EPISODE_CAP).' },
+      },
     },
   },
   {
@@ -272,6 +288,15 @@ function dispatchTool(store, name, args = {}) {
       });
       if (!out) return jsonResult({ applied: null, notFound: id }, true);
       return jsonResult({ applied: out.playbook, verify: out.verify });
+    }
+    case 'memory_consolidate': {
+      const dryRun = args.dry_run !== false; // safe default: report only
+      const report = consolidateModule.consolidate(store, {
+        dryRun,
+        episodeCap: args.episode_cap === undefined ? undefined : Number(args.episode_cap),
+        now: new Date().toISOString(),
+      });
+      return jsonResult(report);
     }
     case 'memory_forget': {
       const id = typeof args.id === 'string' && args.id.trim() !== '' ? args.id.trim() : undefined;
