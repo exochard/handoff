@@ -220,13 +220,66 @@ with a 30-day half-life computed at read time (never batch-rewritten);
 `memory_confirm` refreshes `last_confirmed_at`. Recall labels every memory
 with project, learned date, and stored + effective confidence.
 
-`memory/mcp-server.js` exposes the core over MCP stdio with a hand-rolled,
-zero-dependency JSON-RPC loop (initialize / tools/list / tools/call):
-`memory_recall`, `memory_remember`, `memory_forget`, `memory_confirm`,
-`memory_status`. `memory/migrate.js` seeds the store from an existing
-`HANDOFF.md` and from `~/.claude/projects/*/memory/*.md`, content-hash
-idempotent, `--dry-run` to preview. Like the hooks: zero LLM calls, zero
-network access — pinned by `tests/memory/no-network.test.js`.
+### The five compounding layers
+
+The four-layer core is a fact store. What makes v3 compound is five layers
+on top — every one mechanical at its core, with the judgment-call boundaries
+named explicitly instead of papered over:
+
+- **Bi-temporal facts** (`as_of` recall). Facts carry `valid_from` /
+  `valid_to` (null = still true); supersession closes the old row's
+  `valid_to` at the new row's `valid_from`. `memory_recall` answers "what
+  is true now" by default and "what was true at T" via `as_of` — with
+  confidence decay computed against the same reference time, so the query
+  shows memory as it stood at T.
+- **Associative links** (A-MEM-style). At write time the new memory is
+  linked to corpus rows sharing rare terms (idf-weighted — common words
+  carry df ≈ N and can never float a link alone), file paths, or entities.
+  Recall does one strength-decayed multi-hop expansion (depth ≤ 2, fan-out
+  configurable via `HANDOFF_MEMORY_LINK_FANOUT`) and labels associated
+  results `via association`. `memory_link` adds agent-curated edges.
+  Mechanical seeding means links reflect lexical co-occurrence, not
+  meaning — a same-file link is evidence of proximity, not relevance.
+- **Playbooks** (the compounding engine). A 'worked' pattern at 3+ successes
+  carrying a `verify_command` promotes to a candidate playbook; applying it
+  (`playbook_record_application`) runs the verify command mechanically —
+  bounded `spawnSync`, the environment's verdict overrides a claimed
+  success — and passes promote candidate → verified. `fail_count >
+  success_count / 2` demotes: recall still finds demoted playbooks but
+  sinks them and labels them. Verify commands run with your local
+  privileges; point them at your own checks, not untrusted code.
+- **Failure-contrast recall.** `memory_recall contrast:true` pairs the best
+  'worked' pattern with the best matching 'avoid' pattern for a task —
+  rendered as an explicit contrast pair in the injection, because the
+  procedure without its known trap is half a memory. One-sided results say
+  "the trap side is unknown"; nothing fabricates a partner.
+- **Consolidation** (`memory_consolidate`, dry-run by default). A
+  deterministic sweep: exact duplicates merge automatically (newest
+  survives, older tombstone/archive), episode-cap archiving trims the
+  oldest past `HANDOFF_MEMORY_EPISODE_CAP` (default 500) — and near-
+  duplicate candidates (shingled MinHash-ish similarity), contradiction
+  candidates, and vague-time references ("recently", "last week") are
+  REPORT ONLY, structured for a later LLM or human pass. The engine never
+  decides which of two contradictory facts is true; that boundary is the
+  point.
+
+**Model-authored notes** (Astra pattern) ride on episodes: `memory_note`
+appends timestamped observations to the current open episode, and the
+`.handoff/notes.md` companion file (agent-maintained mid-session; the
+instruction wiring lands with the hook integration) folds into the episode
+mechanically at session end. Note text is searchable like any other memory.
+
+`memory/mcp-server.js` exposes all of this over MCP stdio with a
+hand-rolled, zero-dependency JSON-RPC loop (initialize / tools/list /
+tools/call) — 11 tools, from `memory_recall` to `playbook_record_application`.
+`memory/migrate.js` seeds the store from an existing `HANDOFF.md` and from
+`~/.claude/projects/*/memory/*.md`, content-hash idempotent, `--dry-run` to
+preview. Like the hooks: zero LLM calls, zero network access — the single
+sanctioned subprocess is playbook verify commands, whitelisted and bounded —
+pinned by `tests/memory/no-network.test.js`. Known limits, honestly: link
+seeding is lexical (no embeddings — that's a deliberate zero-dep choice),
+as-of recall answers from recorded validity bounds (not reconstruction), and
+the pairwise duplicate scan stays within-project past 500 rows.
 
 ## Testing and benchmarking
 

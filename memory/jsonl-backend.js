@@ -43,6 +43,7 @@ const {
   rowToPlaybook,
 } = require('./rows.js');
 const { createTokenIndex } = require('./jsonl-index.js');
+const { rememberSeq, nextId, collectionOf } = require('./jsonl-ids.js');
 
 function openJsonlStore(dir, reason) {
   const logFile = path.join(dir, 'memory.jsonl');
@@ -58,26 +59,9 @@ function openJsonlStore(dir, reason) {
   const tokens = createTokenIndex(indexFile, SCHEMA_VERSION);
   const { ref, indexRow, unindexRow, persistIndex } = tokens;
 
-  function rememberSeq(id) {
-    const m = /^(ep|fact|pat|pb|link)-(\d+)$/.exec(String(id));
-    if (!m) return;
-    const prev = seqs.get(m[1]) || 0;
-    const n = Number(m[2]);
-    if (n > prev) seqs.set(m[1], n);
-  }
-
   function appendLine(obj) {
     fs.appendFileSync(logFile, JSON.stringify(obj) + '\n', 'utf8');
     lineCount += 1;
-  }
-
-  function collectionOf(id) {
-    const s = String(id);
-    if (s.startsWith('ep-')) return 'episode';
-    if (s.startsWith('fact-')) return 'fact';
-    if (s.startsWith('pat-')) return 'pattern';
-    if (s.startsWith('pb-')) return 'playbook';
-    return null;
   }
 
   function load() {
@@ -119,17 +103,10 @@ function openJsonlStore(dir, reason) {
         if (!kind) continue;
         deleted.delete(ref(kind, obj.id));
         state[kind].set(obj.id, obj);
-        rememberSeq(obj.id);
+        rememberSeq(seqs, obj.id);
       }
     }
     tokens.rebuild(state, lineCount);
-  }
-
-  function nextId(kind) {
-    const prefix = kind === 'episode' ? 'ep' : kind === 'fact' ? 'fact' : kind === 'pattern' ? 'pat' : kind === 'playbook' ? 'pb' : 'link';
-    const n = (seqs.get(prefix) || 0) + 1;
-    seqs.set(prefix, n);
-    return `${prefix}-${n}`;
   }
 
   function upsert(kind, row) {
@@ -158,7 +135,7 @@ function openJsonlStore(dir, reason) {
     insertEpisode(ep) {
       validateEpisode(ep);
       const row = {
-        id: ep.id || nextId('episode'),
+        id: ep.id || nextId(seqs, 'episode'),
         project: ep.project,
         project_path: ep.project_path || null,
         branch: ep.branch || null,
@@ -234,7 +211,7 @@ function openJsonlStore(dir, reason) {
     insertFact(f) {
       validateFact(f);
       const row = {
-        id: f.id || nextId('fact'),
+        id: f.id || nextId(seqs, 'fact'),
         project: f.project === undefined ? null : f.project,
         kind: f.kind || 'fact',
         subject: f.subject,
@@ -292,7 +269,7 @@ function openJsonlStore(dir, reason) {
     insertPattern(p) {
       validatePattern(p);
       const row = {
-        id: p.id || nextId('pattern'),
+        id: p.id || nextId(seqs, 'pattern'),
         project: p.project === undefined ? null : p.project,
         fingerprint: p.fingerprint,
         kind: p.kind || 'worked',
@@ -382,7 +359,7 @@ function openJsonlStore(dir, reason) {
     insertLink(l) {
       validateLink(l);
       const row = {
-        id: l.id || nextId('link'),
+        id: l.id || nextId(seqs, 'link'),
         from_kind: l.from_kind, from_id: l.from_id,
         to_kind: l.to_kind, to_id: l.to_id,
         kind: l.kind || 'co-occurs',
@@ -432,7 +409,7 @@ function openJsonlStore(dir, reason) {
     insertPlaybook(p) {
       validatePlaybook(p);
       const row = {
-        id: p.id || nextId('playbook'),
+        id: p.id || nextId(seqs, 'playbook'),
         name: p.name,
         project: p.project === undefined ? null : p.project,
         preconditions: p.preconditions || '',

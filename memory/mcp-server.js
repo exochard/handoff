@@ -35,6 +35,8 @@ const consolidateModule = require('./consolidate.js');
 const { idKind } = require('./rows.js');
 const { recall, formatForInjection, HALF_LIFE_DAYS } = require('./recall.js');
 
+const recallDefaults = { fanout: process.env.HANDOFF_MEMORY_LINK_FANOUT || '8' };
+
 const PROTOCOL_VERSION = '2025-06-18';
 const SERVER_NAME = 'handoff-memory';
 
@@ -357,6 +359,8 @@ function dispatchTool(store, name, args = {}) {
         },
         halfLifeDays: HALF_LIFE_DAYS,
         promotionMinSuccesses: playbooks.PROMOTION_MIN_SUCCESSES,
+        linkTraversal: { defaultMaxDepth: 2, defaultMaxFanout: recallDefaults.fanout },
+        episodeCap: consolidateModule.DEFAULT_EPISODE_CAP,
       });
     }
     default:
