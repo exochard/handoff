@@ -19,7 +19,7 @@
     "drift-detection",
     "tiered-context"
   ],
-  "commands": [
-    "./commands/"
+  "skills": [
+    "./skills/"
   ]
 }

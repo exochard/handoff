@@ -3,14 +3,14 @@
 
 /**
  * Text builders for what session-start.js injects as additionalContext,
- * plus the marker-string contract with commands/handoff-resume.md.
+ * plus the marker-string contract with skills/handoff-resume/SKILL.md.
  *
  * CROSS-FILE CONTRACT: the three MARKER_* constants below must appear
- * verbatim (character-for-character) in commands/handoff-resume.md's
+ * verbatim (character-for-character) in skills/handoff-resume/SKILL.md's
  * Step 0 detection logic, since a markdown command can't require() this
  * module. tests/hooks/resume-marker-contract.test.js greps that file for
  * these exact exported strings — if you change a marker here, update
- * commands/handoff-resume.md's Step 0 in the same change or that test
+ * skills/handoff-resume/SKILL.md's Step 0 in the same change or that test
  * will fail.
  *
  * The `[handoff:session-start]` prefix identifies which *hook script*

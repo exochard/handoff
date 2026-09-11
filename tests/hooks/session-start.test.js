@@ -82,7 +82,7 @@ function additionalContextOf(result) {
 }
 
 // Builds a full v2 HANDOFF.md with every standard section present, in the
-// same order/shape as the real template (commands/handoff.md), so tests can
+// same order/shape as the real template (skills/handoff/SKILL.md), so tests can
 // exercise section-aware tiering rather than one undifferentiated blob.
 function v2Fixture({
   branch,

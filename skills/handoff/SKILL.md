@@ -1,5 +1,7 @@
 ---
+name: handoff
 description: Write or update HANDOFF.md at the project root so a future session can resume this work without re-deriving context.
+when_to_use: Before ending a session, right before an expected compaction, after solving something non-obvious, or when handing work to a future session or another agent.
 argument-hint: "[optional: what to focus this handoff on]"
 ---
 
@@ -180,7 +182,7 @@ Does this look accurate? Anything to correct or add?
 Wait for confirmation before considering the handoff done. Make edits if requested. If
 the user wants to see the full file, show it — this just isn't the default anymore.
 
-### Step 6: Offer to promote durable notes to Claude Code's native project memory
+### Step 6: Offer to promote durable notes to long-term memory — never automatic
 
 
 This step is never automatic or silent — always ask, and only write if the user agrees.
@@ -188,16 +190,30 @@ This step is never automatic or silent — always ask, and only write if the use
 Look at what's new this run in "What NOT to Retry" and "Decisions Made". If anything
 there is durable enough to be useful across *many* future sessions (not just the next
 one) — a hard-won constraint, a settled architectural choice, a footgun worth remembering
-long-term — ask the user:
+long-term — ask the user once, covering both destinations:
 
 ```
 This session's [What NOT to Retry / Decisions Made] includes: "[entry]"
 
-Durable enough to also save to this project's persistent memory (survives even if
-HANDOFF.md itself is rewritten or cleared)? [y/n]
+Durable enough to also save to long-term memory? Two destinations, either or both:
+  [a] the handoff memory store — cross-session, auto-recalled by the SessionStart hook
+      (decisions as facts; traps as avoid-patterns)
+  [b] this project's Claude Code memory at ~/.claude/projects/<encoded-root>/memory/
+      (the built-in per-project location)
+[a/b/both/n]
 ```
 
-If yes, append it to this project's Claude Code memory file at
+If the user picks [a] (or both): use the memory MCP tools — `memory_remember` with
+`kind: "decision"` for settled choices from "Decisions Made"; for "What NOT to Retry"
+entries, record the lesson as an avoid pattern so failure-contrast recall can pair it
+with what worked (`memory_remember` captures the fact; the pattern tallies surface
+through the same store). Keep subject lines short and searchable — SessionStart derives
+its recall query from the repo name, branch, goal line, and recent commit subjects.
+Nothing is imported implicitly: only what the user explicitly approves enters the store
+this way (bulk imports, when wanted, run through `node memory/migrate.js --dry-run`
+first).
+
+If the user picks [b] (or both): append it to this project's Claude Code memory file at
 `~/.claude/projects/<root-path-with-/-replaced-by-->/memory/` (the built-in, per-project
 memory location Claude Code already maintains — no plugin-specific store, no hook
 involved; this is a plain `Write`/append from you, the model, same as any other file

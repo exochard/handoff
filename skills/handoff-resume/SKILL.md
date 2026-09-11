@@ -1,5 +1,7 @@
 ---
+name: handoff-resume
 description: Read HANDOFF.md at the project root and brief on where the work stands before doing anything else.
+when_to_use: When a session starts mid-project and you want an explicit re-briefing, after the file changed mid-session, or if the SessionStart hook did not fire.
 ---
 
 # Handoff Resume Command

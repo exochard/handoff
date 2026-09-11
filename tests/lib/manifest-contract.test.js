@@ -83,32 +83,45 @@ test('.claude-plugin/plugin.json exists and is valid JSON', () => {
 
 const pluginJson = JSON.parse(fs.readFileSync(PLUGIN_JSON_PATH, 'utf8'));
 
-if (Array.isArray(pluginJson.commands)) {
-  for (const commandsDir of pluginJson.commands) {
-    const resolvedDir = path.join(ROOT, commandsDir);
+// Skills migrated from the legacy commands/ layout in 3.0.0 (Claude Code
+// v2.1.268+ prefers skills/<name>/SKILL.md): the manifest field is
+// "skills" (an array of directories), each directory holds one skill
+// folder whose SKILL.md must carry name + description frontmatter.
+if (Array.isArray(pluginJson.skills)) {
+  for (const skillsDir of pluginJson.skills) {
+    const resolvedDir = path.join(ROOT, skillsDir);
 
-    test(`plugin.json commands entry "${commandsDir}": directory exists`, () => {
+    test(`plugin.json skills entry "${skillsDir}": directory exists`, () => {
       assert.ok(fs.existsSync(resolvedDir), `expected ${resolvedDir} to exist`);
       assert.ok(fs.statSync(resolvedDir).isDirectory(), `expected ${resolvedDir} to be a directory`);
     });
 
     if (fs.existsSync(resolvedDir) && fs.statSync(resolvedDir).isDirectory()) {
-      const mdFiles = fs.readdirSync(resolvedDir).filter((f) => f.endsWith('.md'));
+      const skillFolders = fs.readdirSync(resolvedDir, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name);
 
-      test(`plugin.json commands entry "${commandsDir}": contains at least one command file`, () => {
-        assert.ok(mdFiles.length > 0, `expected at least one .md file in ${resolvedDir}`);
+      test(`plugin.json skills entry "${skillsDir}": contains at least one skill folder`, () => {
+        assert.ok(skillFolders.length > 0, `expected at least one skill folder in ${resolvedDir}`);
       });
 
-      for (const file of mdFiles) {
-        test(`command file ${file}: has a parseable frontmatter description`, () => {
-          const content = fs.readFileSync(path.join(resolvedDir, file), 'utf8');
-          assert.ok(content.startsWith('---\n'), `expected ${file} to start with a frontmatter block`);
+      for (const folder of skillFolders) {
+        const skillFile = path.join(resolvedDir, folder, 'SKILL.md');
+
+        test(`skill ${folder}: SKILL.md exists with name + description frontmatter`, () => {
+          assert.ok(fs.existsSync(skillFile), `expected ${skillFile} to exist`);
+          const content = fs.readFileSync(skillFile, 'utf8');
+          assert.ok(content.startsWith('---\n'), `expected ${skillFile} to start with a frontmatter block`);
           const closingIndex = content.indexOf('\n---', 4);
-          assert.ok(closingIndex > 0, `expected ${file}'s frontmatter block to close with ---`);
+          assert.ok(closingIndex > 0, `expected ${skillFile}'s frontmatter block to close with ---`);
           const frontmatter = content.slice(0, closingIndex);
           assert.ok(
+            /^name:\s*\S/m.test(frontmatter),
+            `expected ${skillFile}'s frontmatter to have a non-empty name field`
+          );
+          assert.ok(
             /^description:\s*\S/m.test(frontmatter),
-            `expected ${file}'s frontmatter to have a non-empty description field`
+            `expected ${skillFile}'s frontmatter to have a non-empty description field`
           );
         });
       }
