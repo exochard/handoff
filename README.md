@@ -190,6 +190,44 @@ Optional env vars:
   so once via the injected digest; every session after that, silent. See the env vars
   above to tune or disable it.
 
+## Memory core (v3, in development)
+
+A cross-session, cross-project, cross-tool memory layer is landing in `memory/`.
+It is deliberately NOT wired into the live hooks yet — the core lands tested
+and standalone first. One SQLite database at `~/.local/share/handoff/memory.db`
+(override the directory with `HANDOFF_MEMORY_DIR`) — deliberately outside
+`~/.claude` so Codex and other tools can share the same brain.
+
+**Storage backend — empirical decision, not a version-string guess.** The
+store probes Node's built-in `node:sqlite` at open time by requiring it and
+creating a throwaway FTS5 virtual table (detected: available unflagged since
+Node 23; the probe also catches builds compiled without FTS5, which exist).
+SQLite + FTS5 is the preferred backend — zero dependencies, one file, real
+full-text ranking. When the probe fails (Node < 22.5, or a no-FTS5 build),
+the store falls back to a pure-JS log-structured JSONL backend
+(`memory.jsonl` + persisted inverted index) implementing the identical
+interface and ranking contract. `memory_status` always reports which backend
+is active and why; `HANDOFF_MEMORY_BACKEND=sqlite|jsonl` forces a choice.
+`tests/memory/store.test.js` runs the same contract suite against both.
+
+Four layers, one interface (`memory/store.js`): **episodes** (episodic),
+**facts** (semantic, project-scoped or global; supersession is a chain, never
+an overwrite; forgetting keeps a tombstone so recall can say "you asked to
+forget this"), **patterns** (procedural, upserted by fingerprint with
+mechanical success/fail confidence), and **working memory** — unchanged, the
+existing `.handoff/checkpoint.json` contract is untouched. Confidence decays
+with a 30-day half-life computed at read time (never batch-rewritten);
+`memory_confirm` refreshes `last_confirmed_at`. Recall labels every memory
+with project, learned date, and stored + effective confidence.
+
+`memory/mcp-server.js` exposes the core over MCP stdio with a hand-rolled,
+zero-dependency JSON-RPC loop (initialize / tools/list / tools/call):
+`memory_recall`, `memory_remember`, `memory_forget`, `memory_confirm`,
+`memory_status`. `memory/migrate.js` seeds the store from an existing
+`HANDOFF.md` and from `~/.claude/projects/*/memory/*.md`, content-hash
+idempotent, `--dry-run` to preview. Like the hooks: zero LLM calls, zero
+network access — pinned by `tests/memory/no-network.test.js`.
+
 ## Testing and benchmarking
 
 Zero runtime dependencies — the whole plugin is plain Node built-ins (`fs`, `path`,
