@@ -186,6 +186,17 @@ function openJsonlStore(dir, reason) {
       return out;
     },
 
+    openEpisodes({ project } = {}) {
+      const out = [];
+      for (const row of state.episode.values()) {
+        if (row.ended_at !== null && row.ended_at !== undefined) continue;
+        if (project !== undefined && row.project !== project) continue;
+        out.push(rowToEpisode(row));
+      }
+      out.sort((a, b) => b.started_at.localeCompare(a.started_at) || b.id.localeCompare(a.id));
+      return out;
+    },
+
     appendEpisodeNote(id, text, at) {
       const existing = state.episode.get(String(id));
       if (!existing) return null;

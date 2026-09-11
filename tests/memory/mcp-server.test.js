@@ -117,7 +117,7 @@ async function main() {
     }
   });
 
-  await test('notifications produce no response; tools/list exposes the ten memory tools', async () => {
+  await test('notifications produce no response; tools/list exposes the eleven memory tools', async () => {
     const client = startClient(env);
     try {
       client.notify('notifications/initialized', {});
@@ -128,6 +128,7 @@ async function main() {
         'memory_consolidate',
         'memory_forget',
         'memory_link',
+        'memory_note',
         'memory_recall',
         'memory_remember',
         'memory_status',
@@ -375,6 +376,34 @@ async function main() {
         arguments: { dry_run: false },
       });
       assert.strictEqual(JSON.parse(again.result.content[0].text).applied.mergedFacts, 0, 'idempotent over the wire');
+    } finally {
+      await client.stop();
+    }
+  });
+
+  await test('memory_note appends to the auto-created session episode and recall finds it', async () => {
+    const client = startClient(env);
+    try {
+      const noted = await client.request('tools/call', {
+        name: 'memory_note',
+        arguments: { text: 'zephyrwire gasket observation', project: 'demo' },
+      });
+      const first = JSON.parse(noted.result.content[0].text).noted;
+      assert.ok(first.episode.startsWith('ep-'));
+      assert.ok(first.notes.includes('zephyrwire gasket observation'));
+
+      const second = await client.request('tools/call', {
+        name: 'memory_note',
+        arguments: { text: 'second wire note', project: 'demo' },
+      });
+      const secondOut = JSON.parse(second.result.content[0].text).noted;
+      assert.strictEqual(secondOut.episode, first.episode, 'notes join the same session episode');
+
+      const recalled = await client.request('tools/call', {
+        name: 'memory_recall',
+        arguments: { query: 'zephyrwire gasket', project: 'demo' },
+      });
+      assert.ok(recalled.result.content[0].text.includes('Session notes'));
     } finally {
       await client.stop();
     }

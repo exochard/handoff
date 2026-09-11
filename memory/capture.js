@@ -236,12 +236,46 @@ function forgetBySubject(store, subject, project) {
   return { forgotten: tombstoned };
 }
 
+/**
+ * Append a model-authored note (Astra pattern) to an episode's notes.
+ * Resolution: explicit episodeId wins; otherwise the newest open episode
+ * (ended_at IS NULL) in the given project — or across projects when none
+ * is given; when no episode is open at all, a lightweight 'Session notes'
+ * episode is created to hold them. SessionEnd capture (hook wiring, next
+ * task) folds the .handoff/notes.md companion file through this same path.
+ */
+function appendNote(store, { episodeId, project, text, now } = {}) {
+  const at = isoNow(now);
+  const line = String(text || '').trim();
+  if (line === '') throw new Error('capture.appendNote: text is required');
+
+  let episode = null;
+  if (episodeId !== undefined && episodeId !== null) {
+    episode = store.getEpisode(episodeId);
+    if (!episode) throw new Error(`capture.appendNote: no episode ${episodeId}`);
+  } else {
+    const open = store.openEpisodes({ project: project === undefined ? undefined : project });
+    episode = open.length > 0 ? open[0] : null;
+    if (!episode) {
+      episode = recordEpisode(store, {
+        project: project || 'notes',
+        goal: 'Session notes',
+        source: 'manual',
+        started_at: at,
+        now: at,
+      });
+    }
+  }
+  return store.appendEpisodeNote(episode.id, line, at);
+}
+
 module.exports = {
   recordEpisode,
   recordFact,
   recordPattern,
   confirm,
   forget,
+  appendNote,
   patternConfidence,
   isoNow,
   liveFactsFor,

@@ -31,6 +31,8 @@
  *   getEpisode(id) / deleteEpisode(id)  -> row | null  (real DELETE)
  *   findEpisodes({project, goal})       -> rows matching exactly (the
  *                                          migrator's idempotency lookup)
+ *   openEpisodes({project?})            -> episodes with no ended_at,
+ *                                          newest first (notes anchoring)
  *   appendEpisodeNote(id, text, at)     -> row | null (timestamped append)
  *   archiveEpisode(id, at)              -> moves to the archive (NOT a
  *                                          delete); listArchivedEpisodes()

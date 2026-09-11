@@ -198,6 +198,17 @@ function runStoreContractSuite(label, backend, test) {
     store.close();
   });
 
+  test(`${label}: openEpisodes returns only unended episodes, newest first, project-scopable`, () => {
+    const store = makeStore();
+    store.insertEpisode({ project: 'demo', started_at: T0, goal: 'closed', source: 'manual', ended_at: T0 });
+    store.insertEpisode({ project: 'demo', started_at: '2026-09-01T10:00:00Z', goal: 'open-a', source: 'manual' });
+    store.insertEpisode({ project: 'demo', started_at: '2026-09-01T11:00:00Z', goal: 'open-b', source: 'manual' });
+    store.insertEpisode({ project: 'other', started_at: '2026-09-01T12:00:00Z', goal: 'open-other', source: 'manual' });
+    assert.deepStrictEqual(store.openEpisodes({ project: 'demo' }).map((e) => e.goal), ['open-b', 'open-a']);
+    assert.strictEqual(store.openEpisodes().length, 3);
+    store.close();
+  });
+
   test(`${label}: reopening a persisted store keeps rows and keeps ids monotonic`, () => {
     const dir = mkdtemp();
     const first = makeStore(dir);

@@ -158,6 +158,22 @@ const TOOLS = [
     },
   },
   {
+    name: 'memory_note',
+    description:
+      'Append a timestamped, model-authored note to the current episode (the newest episode without an ' +
+      'end time, optionally project-scoped; created automatically if none is open). SessionEnd capture ' +
+      'later folds the .handoff/notes.md companion file into the same record.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'The note to append.' },
+        project: { type: 'string', description: 'Optional project scope for resolving the current episode.' },
+        episode_id: { type: 'string', description: 'Optional explicit episode id (overrides resolution).' },
+      },
+      required: ['text'],
+    },
+  },
+  {
     name: 'memory_forget',
     description:
       'Forget a memory: facts are tombstoned (recall will say you asked to forget them), ' +
@@ -297,6 +313,13 @@ function dispatchTool(store, name, args = {}) {
         now: new Date().toISOString(),
       });
       return jsonResult(report);
+    }
+    case 'memory_note': {
+      const text = requireString(args, 'text');
+      const project = typeof args.project === 'string' && args.project.trim() !== '' ? args.project.trim() : undefined;
+      const episodeId = typeof args.episode_id === 'string' && args.episode_id.trim() !== '' ? args.episode_id.trim() : undefined;
+      const episode = capture.appendNote(store, { text, project, episodeId, now: new Date().toISOString() });
+      return jsonResult({ noted: { episode: episode.id, notes: episode.notes } });
     }
     case 'memory_forget': {
       const id = typeof args.id === 'string' && args.id.trim() !== '' ? args.id.trim() : undefined;

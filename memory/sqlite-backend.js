@@ -52,6 +52,8 @@ function openSqliteStore(dir, reason) {
     ),
     getEpisode: db.prepare('SELECT * FROM episodes WHERE id = ?'),
     findEpisodes: db.prepare('SELECT * FROM episodes WHERE project = ? AND goal = ?'),
+    openEpisodesAny: db.prepare('SELECT * FROM episodes WHERE ended_at IS NULL ORDER BY started_at DESC, id DESC'),
+    openEpisodesForProject: db.prepare('SELECT * FROM episodes WHERE ended_at IS NULL AND project = ? ORDER BY started_at DESC, id DESC'),
     deleteEpisode: db.prepare('DELETE FROM episodes WHERE id = ?'),
     appendEpisodeNote: db.prepare('UPDATE episodes SET notes = notes || ? WHERE id = ? RETURNING *'),
     archiveEpisode: db.prepare('DELETE FROM episodes WHERE id = ? RETURNING *'),
@@ -179,10 +181,19 @@ function openSqliteStore(dir, reason) {
       return stmts.findEpisodes.all(project, goal).map(rowToEpisode);
     },
 
+    openEpisodes({ project } = {}) {
+      const rows = project === undefined
+        ? stmts.openEpisodesAny.all()
+        : stmts.openEpisodesForProject.all(project);
+      return rows.map(rowToEpisode);
+    },
+
     appendEpisodeNote(id, text, at) {
       const line = `[${at}] ${text}\n`;
       const row = stmts.appendEpisodeNote.get(line, String(id));
       if (!row) return null;
+      // notes are part of the searchable text — keep FTS in sync
+      reindex('episode', rowToEpisode(row));
       return rowToEpisode(row);
     },
 
