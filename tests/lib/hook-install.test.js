@@ -4,7 +4,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 
 const { ensurePostCommitHook, MARKER_START, MARKER_END } = require(
   path.join(__dirname, '..', '..', 'hooks', 'scripts', 'lib', 'hook-install.js')
@@ -143,6 +143,93 @@ test('HANDOFF_DISABLE_POST_COMMIT_HOOK: pure no-op, nothing written', () => {
     if (prev === undefined) delete process.env.HANDOFF_DISABLE_POST_COMMIT_HOOK;
     else process.env.HANDOFF_DISABLE_POST_COMMIT_HOOK = prev;
   }
+});
+
+// --- hook health: the self-drift post-mortem (2026-09-11) ---------------
+//
+// The plugin's own repo drifted 9 commits / 8 weeks with thresholds blown
+// and nobody saw a nudge. Diagnosis showed the code was fine — the nudge
+// fires when triggered, the migration rewrites when run — but both triggers
+// are external: the nudge needs a commit in the clone, the maintenance needs
+// a SessionStart in the repo. These tests pin the parts that ARE code:
+// states where the installed hook exists and looks right yet is dead.
+
+test('dead hook: correct block but executable bit missing is restored, not "unchanged"', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  const scriptPath = '/abs/path/to/post-commit-staleness.js';
+
+  ensurePostCommitHook(dir, scriptPath);
+  fs.chmodSync(hookPathOf(dir), 0o644);
+
+  const result = ensurePostCommitHook(dir, scriptPath);
+  assert.strictEqual(result.status, 'restored');
+  assert.strictEqual(result.firstInstall, false);
+  assert.ok(
+    (fs.statSync(hookPathOf(dir)).mode & 0o100) !== 0,
+    'executable bit restored — git silently skips a hook without it'
+  );
+
+  const result2 = ensurePostCommitHook(dir, scriptPath);
+  assert.strictEqual(result2.status, 'unchanged', 'a healthy hook stays untouched');
+});
+
+test('end-to-end: git runs a 755 hook and skips a 644 hook, and maintenance revives it', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  const realScript = path.join(__dirname, '..', '..', 'hooks', 'scripts', 'post-commit-staleness.js');
+
+  // A HANDOFF.md already past the commit-count threshold, so any commit
+  // that DOES run the hook prints the nudge.
+  fs.writeFileSync(
+    path.join(dir, 'HANDOFF.md'),
+    [
+      '---',
+      'schema_version: 1',
+      'last_updated: ' + new Date().toISOString(),
+      'project: probe',
+      'branch: main',
+      'commit_sha: ' + '0'.repeat(40), // unreachable from HEAD -> stale
+      'status: in-progress',
+      'goal: probe',
+      'next_step: probe',
+      'blockers_count: 0',
+      '---',
+      '# HANDOFF',
+      '',
+      '## Goal',
+      'probe',
+      '',
+    ].join('\n')
+  );
+
+  function commit(message, content) {
+    fs.writeFileSync(path.join(dir, 'a.txt'), content + '\n');
+    execFileSync('git', ['add', '-A'], { cwd: dir, stdio: 'ignore' });
+    return spawnSync('git', ['commit', '-m', message, '--quiet'], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+  }
+
+  ensurePostCommitHook(dir, realScript);
+  fs.chmodSync(hookPathOf(dir), 0o644);
+
+  // git routes post-commit hook output to its OWN stderr (so hook chatter
+  // never contaminates git's machine-readable stdout) — assert on stderr.
+  const dead = commit('first', 'one');
+  assert.ok(!(dead.stderr || '').includes('[handoff]'),
+    'with the bit missing git skips the hook: no nudge');
+  assert.ok((dead.stderr || '').includes('not set as executable'),
+    'git at least hints that it skipped the hook');
+
+  const revived = ensurePostCommitHook(dir, realScript);
+  assert.strictEqual(revived.status, 'restored');
+
+  const alive = commit('second', 'two');
+  assert.ok((alive.stderr || '').includes('[handoff]'),
+    'same repo, same hook content, bit restored -> nudge fires');
 });
 
 for (const dir of cleanupDirs) {

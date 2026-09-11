@@ -14,6 +14,13 @@
  * Husky v5+ or the pre-commit framework, already owns hook dispatch), and
  * leaves any existing .git/hooks/post-commit byte-for-byte untouched unless
  * it contains this module's own marker block from a prior run.
+ *
+ * Maintenance is SessionStart-gated, and that is a real coverage boundary,
+ * not a footnote: the staleness nudge only runs when a commit happens in the
+ * clone, and this maintenance only runs when a Claude Code session starts in
+ * the repo. A repo that gets neither — this one went five weeks without
+ * either between 2026-08-06 and 2026-09-11 — drifts silently no matter how
+ * correct the code is. Everything below assumes the trigger fired.
  */
 
 const fs = require('fs');
@@ -118,7 +125,17 @@ function ensurePostCommitHook(root, scriptAbsPath) {
       return { status: 'skipped-foreign-hook', firstInstall: false };
     }
 
+    // Health check the byte comparison can't see: git silently SKIPS a
+    // post-commit hook that lost its executable bit. The block content can
+    // be exactly what we'd write and the hook is still dead — this repo's
+    // own drift post-mortem found "installer ran, hook correct, zero nudges"
+    // is only a healthy state when the bit is set, so restore it whenever
+    // it's missing rather than reporting 'unchanged' over a dead hook.
     if (!migrated && current.text === newBlock) {
+      if ((fs.statSync(hookPath).mode & 0o111) === 0) {
+        fs.chmodSync(hookPath, 0o755);
+        return { status: 'restored', firstInstall: false };
+      }
       return { status: 'unchanged', firstInstall: false };
     }
 
