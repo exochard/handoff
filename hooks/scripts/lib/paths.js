@@ -31,6 +31,21 @@ function gitTopLevel(cwd) {
   }
 }
 
+/**
+ * True when `dir` is (approximately) a git toplevel: it contains a `.git`
+ * entry, as a directory (normal clone) or a file (worktree/submodule gitdir
+ * pointer). Deliberately does not run git — this is a filesystem boundary
+ * marker only.
+ */
+function hasGitMarker(dir) {
+  try {
+    const st = fs.statSync(path.join(dir, '.git'));
+    return st.isDirectory() || st.isFile();
+  } catch {
+    return false;
+  }
+}
+
 function walkUpForHandoff(startDir) {
   let dir = startDir;
   for (let i = 0; i <= MAX_PARENT_HOPS; i++) {
@@ -38,6 +53,14 @@ function walkUpForHandoff(startDir) {
     if (fs.existsSync(candidate)) return dir;
     const checkpointCandidate = path.join(dir, '.handoff');
     if (fs.existsSync(checkpointCandidate)) return dir;
+    // Repo boundary: never walk ABOVE a git toplevel. Without this, a
+    // stale .handoff/ (or HANDOFF.md) in a parent directory — home dir,
+    // an outer project — hijacks a repo that has no handoff state of its
+    // own, and checkpoint writes land outside the repo. When git itself is
+    // available, resolveProjectRoot's git-toplevel-first ordering already
+    // wins; this guard covers the fallback path (git missing, slow, or
+    // erroring) so both paths agree: the git toplevel is preferred.
+    if (hasGitMarker(dir)) return dir;
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -80,6 +103,7 @@ function checkpointPath(root) {
 
 module.exports = {
   resolveProjectRoot,
+  walkUpForHandoff,
   handoffPath,
   checkpointDir,
   checkpointPath,

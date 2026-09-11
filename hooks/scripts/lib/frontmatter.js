@@ -8,8 +8,21 @@
  * null/boolean literals — the digest schema is small and flat by design,
  * so a full YAML parser would be unnecessary complexity for what this needs.
  *
- * Unknown keys are kept in `data` but ignored by callers that don't look
- * for them, so adding a field later doesn't require a schema_version bump.
+ * The flat-format contract, pinned by tests/lib/frontmatter.test.js:
+ *   - one key per line; the key/value separator is the FIRST ':' on the
+ *     line. Everything after that first colon is the value, verbatim minus
+ *     surrounding whitespace — so unquoted values may freely contain
+ *     colons: ISO-8601 timestamps ('last_updated: 2026-07-13T10:13:05Z'),
+ *     'Talk to Y: confirm the schema', URLs. A line with no colon is
+ *     skipped, not an error.
+ *   - values may be single- or double-quoted; matching surrounding quotes
+ *     are stripped (quotes are the escape hatch for values that would
+ *     otherwise start or end with whitespace).
+ *   - only schema_version and blockers_count coerce to numbers; every other
+ *     key stays a string.
+ *   - unknown keys are kept in `data` but ignored by callers that don't
+ *     look for them, so adding a field later doesn't require a
+ *     schema_version bump.
  */
 
 const NUMERIC_KEYS = new Set(['schema_version', 'blockers_count']);

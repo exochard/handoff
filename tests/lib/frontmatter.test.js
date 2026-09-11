@@ -97,6 +97,13 @@ test('values containing extra colons keep everything after the first colon', () 
   assert.strictEqual(data.next_step, 'Talk to Y: confirm the schema');
 });
 
+test('unquoted ISO-8601 timestamps survive intact (the real last_updated format)', () => {
+  const raw = ['---', 'last_updated: 2026-07-13T10:13:05Z', '---', 'body'].join('\n');
+  const { data } = parseFrontmatter(raw);
+  assert.strictEqual(data.last_updated, '2026-07-13T10:13:05Z');
+  assert.strictEqual(Number.isNaN(Date.parse(data.last_updated)), false);
+});
+
 test('unknown keys are preserved but not special-cased', () => {
   const raw = ['---', 'schema_version: 1', 'totally_unknown_field: some value', '---', 'body'].join('\n');
   const { ok, data } = parseFrontmatter(raw);

@@ -80,6 +80,46 @@ test('resolveProjectRoot returns null when cwd does not exist on disk', () => {
   assert.strictEqual(root, null);
 });
 
+test('a parent dir\'s .handoff/ never hijacks a git repo: the git toplevel wins', () => {
+  const outer = createTempNonGitDir();
+  cleanupDirs.push(outer);
+  fs.mkdirSync(path.join(outer, '.handoff'));
+  const repo = path.join(outer, 'repo');
+  fs.mkdirSync(repo, { recursive: true });
+  require('child_process').execFileSync('git', ['init', '--quiet'], { cwd: repo, stdio: 'ignore' });
+  const sub = path.join(repo, 'sub', 'deeper');
+  fs.mkdirSync(sub, { recursive: true });
+
+  const root = paths.resolveProjectRoot(sub);
+  assert.strictEqual(fs.realpathSync(root), fs.realpathSync(repo));
+});
+
+test('walkUpForHandoff stops at a git boundary (no .git marker crossing), even without git', () => {
+  // Exercise the walker directly against a plain directory named .git —
+  // no git binary involved — pinning the fallback-path behavior for when
+  // git is missing, slow, or erroring.
+  const outer = createTempNonGitDir();
+  cleanupDirs.push(outer);
+  fs.mkdirSync(path.join(outer, '.handoff'));
+  const repo = path.join(outer, 'repo');
+  const sub = path.join(repo, 'sub');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.mkdirSync(path.join(repo, '.git')); // marker only
+
+  const walked = paths.walkUpForHandoff(sub);
+  assert.strictEqual(fs.realpathSync(walked), fs.realpathSync(repo),
+    'must stop at the repo boundary, not escape to the outer .handoff/');
+});
+
+test('walkUpForHandoff still finds HANDOFF.md / .handoff above a non-git cwd', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'HANDOFF.md'), '# handoff\n');
+  const sub = path.join(dir, 'a', 'b');
+  fs.mkdirSync(sub, { recursive: true });
+  assert.strictEqual(fs.realpathSync(paths.walkUpForHandoff(sub)), fs.realpathSync(dir));
+});
+
 test('handoffPath / checkpointDir / checkpointPath build the expected paths', () => {
   const root = '/abs/project/root';
   assert.strictEqual(paths.handoffPath(root), path.join(root, 'HANDOFF.md'));
