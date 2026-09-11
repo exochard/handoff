@@ -63,6 +63,7 @@ function run(dir, { source = 'startup', stdinOverride, env } = {}) {
     ...process.env,
     HANDOFF_DISABLE_POST_COMMIT_HOOK: '1',
     HANDOFF_MAX_INJECT_CHARS: '100000',
+    HANDOFF_MEMORY: 'off', // memory tier has its own tests; keep this file's pins memory-free
     ...(env || {}),
   };
   return spawnSync('node', [SCRIPT], {

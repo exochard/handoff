@@ -50,7 +50,7 @@ function inject(dir, env) {
   const result = spawnSync('node', [SCRIPT], {
     input: JSON.stringify({ cwd: dir }),
     encoding: 'utf8',
-    env: { ...process.env, HANDOFF_DISABLE_POST_COMMIT_HOOK: '1', ...(env || {}) },
+    env: { ...process.env, HANDOFF_DISABLE_POST_COMMIT_HOOK: '1', HANDOFF_MEMORY: 'off', ...(env || {}) },
   });
   if (!result.stdout || result.stdout.trim() === '') return '';
   return JSON.parse(result.stdout).hookSpecificOutput.additionalContext;

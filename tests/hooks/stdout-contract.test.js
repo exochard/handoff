@@ -61,7 +61,12 @@ function runScript(script, dir, input) {
     input: input !== undefined ? input : JSON.stringify({ cwd: dir, source: 'startup' }),
     encoding: 'utf8',
     timeout: 10000,
-    env: { ...process.env, HANDOFF_DISABLE_POST_COMMIT_HOOK: '1', HANDOFF_MAX_INJECT_CHARS: '100000' },
+    env: {
+      ...process.env,
+      HANDOFF_DISABLE_POST_COMMIT_HOOK: '1',
+      HANDOFF_MAX_INJECT_CHARS: '100000',
+      HANDOFF_MEMORY: 'off',
+    },
   });
 }
 

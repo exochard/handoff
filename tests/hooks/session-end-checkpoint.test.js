@@ -43,6 +43,7 @@ function run(script, dir) {
     input: JSON.stringify({ cwd: dir }),
     encoding: 'utf8',
     timeout: 10000,
+    env: { ...process.env, HANDOFF_MEMORY: 'off' },
   });
 }
 
@@ -89,6 +90,7 @@ test('malformed stdin does not crash and still exits 0', () => {
     input: 'not json',
     encoding: 'utf8',
     timeout: 10000,
+    env: { ...process.env, HANDOFF_MEMORY: 'off' },
   });
   assert.strictEqual(result.status, 0);
 });
@@ -103,6 +105,7 @@ test('stale/nonexistent cwd: skipped with a diagnostic, no crash, no checkpoint 
     input: JSON.stringify({ cwd: staleCwd }),
     encoding: 'utf8',
     timeout: 10000,
+    env: { ...process.env, HANDOFF_MEMORY: 'off' },
   });
 
   assert.strictEqual(result.status, 0);

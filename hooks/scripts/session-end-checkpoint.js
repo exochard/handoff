@@ -12,8 +12,14 @@
  * mechanical git-state only, not a substitute for the judgment-driven
  * HANDOFF.md write that /handoff does.
  *
- * Thin wrapper over lib/checkpoint.js, shared with the pre-compact and
- * post-compact checkpoint hooks — the writer lives there.
+ * Since 3.0.0 this hook also captures the session into the memory store
+ * (lib/memory-capture.js): one episode per session end — project, branch,
+ * goal from the HANDOFF digest when present, outcome from the mechanical
+ * git delta — plus folding .handoff/notes.md into the episode's notes.
+ * Best-effort: HANDOFF_MEMORY=off or an unreadable store skips silently
+ * and never breaks session end.
+ *
+ * Thin wrapper over lib/checkpoint.js + lib/memory-capture.js.
  *
  * True no-op (no directory even created) when the project isn't a git
  * repo. Always exits 0 — must never break session end.
@@ -32,6 +38,7 @@ const {
   writeCheckpointAtomic,
   checkpointPath,
 } = require('./lib/checkpoint.js');
+const { captureSessionEnd } = require('./lib/memory-capture.js');
 
 function main() {
   const { cwd, root } = resolveFromStdin(readStdin());
@@ -52,12 +59,22 @@ function main() {
   const checkpoint = buildCheckpoint(root, 'session-end');
   writeCheckpointAtomic(root, checkpoint);
 
+  // Memory capture: record this session as an episode (goal from the HANDOFF
+  // digest when present, outcome from the mechanical git delta) and fold any
+  // .handoff/notes.md observations into it. Best-effort by contract — a
+  // memory failure must never break session end.
+  const captured = captureSessionEnd(root, checkpoint);
+  const memoryNote = captured
+    ? ` Memory episode ${captured.episode} recorded${captured.notesFolded > 0 ? `; ${captured.notesFolded} note(s) folded from .handoff/notes.md` : ''}.`
+    : '';
+
   process.stdout.write(
     `[handoff] Session-end checkpoint written to ${checkpointPath(root)} ` +
       `(branch: ${checkpoint.git.branch || 'N/A'}, ` +
       `commit: ${checkpoint.git.commit_sha ? checkpoint.git.commit_sha.slice(0, 8) : 'N/A'}, ` +
-      `dirty: ${checkpoint.git.dirty ? 'yes' : 'no'}). ` +
-      'If you plan to continue this work later, run /handoff for a full narrative capture ' +
+      `dirty: ${checkpoint.git.dirty ? 'yes' : 'no'}).` +
+      memoryNote +
+      ' If you plan to continue this work later, run /handoff for a full narrative capture ' +
       '(this checkpoint is mechanical git state only, not a substitute).\n'
   );
   process.exit(0);

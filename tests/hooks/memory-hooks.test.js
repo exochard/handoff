@@ -1,0 +1,245 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Black-box integration tests for the memory layer inside the LIVE hooks:
+ * SessionStart recall injection (provenance labels, ceiling behavior, kill
+ * switch, first-run and corrupt-store degradation, notes-convention line),
+ * PostCompact re-grounding JSON, and SessionEnd episode capture + notes
+ * folding. Every spawn points HANDOFF_MEMORY_DIR at a throwaway store —
+ * the real ~/.local/share is never touched.
+ */
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync, spawnSync } = require('child_process');
+
+const {
+  createTempGitRepo,
+  writeHandoff,
+  cleanup,
+} = require(path.join(__dirname, '..', 'helpers', 'tmp-repo.js'));
+
+const SESSION_START = path.join(__dirname, '..', '..', 'hooks', 'scripts', 'session-start.js');
+const POST_COMPACT = path.join(__dirname, '..', '..', 'hooks', 'scripts', 'post-compact-checkpoint.js');
+const SESSION_END = path.join(__dirname, '..', '..', 'hooks', 'scripts', 'session-end-checkpoint.js');
+const MEMORY_DIR = path.join(__dirname, '..', '..', 'memory');
+
+let passed = 0;
+let failed = 0;
+const cleanupDirs = [];
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log(`  ✓ ${name}`);
+    passed += 1;
+  } catch (err) {
+    console.log(`  ✗ ${name}`);
+    console.log(`      ${err && err.stack ? err.stack : err}`);
+    failed += 1;
+  }
+}
+
+function mkdtemp() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-mem-hook-'));
+  cleanupDirs.push(dir);
+  return dir;
+}
+
+function seedStore(storeDir, project) {
+  const { openStore } = require(path.join(MEMORY_DIR, 'store.js'));
+  const capture = require(path.join(MEMORY_DIR, 'capture.js'));
+  const store = openStore({ dir: storeDir, backend: 'jsonl' });
+  capture.recordFact(store, {
+    kind: 'decision', project,
+    subject: `${project} zeppelin trap`,
+    content: 'never edit legacy.config.js directly — extend overrides.config.js instead',
+    now: '2026-09-10T12:00:00Z',
+  });
+  capture.recordPattern(store, {
+    fingerprint: 'tool:test-shape:zeppelin-verify',
+    kind: 'worked', project,
+    content: 'run ./verify.sh before shipping zeppelin changes',
+    success: 4, fail: 0,
+    now: '2026-09-10T12:00:00Z',
+  });
+  capture.recordPattern(store, {
+    fingerprint: 'tool:test-shape:zeppelin-avoid',
+    kind: 'avoid', project,
+    content: 'do not regenerate zeppelin.lock by hand — the generator reorders it',
+    success: 0, fail: 3,
+    now: '2026-09-10T12:00:00Z',
+  });
+  store.close();
+}
+
+function v2Handoff(project, goal) {
+  return [
+    '---',
+    'schema_version: 1',
+    `last_updated: ${new Date().toISOString()}`,
+    `project: ${project}`,
+    'branch: main',
+    `commit_sha: ${'0'.repeat(40)}`,
+    'status: in-progress',
+    `goal: ${goal}`,
+    'next_step: keep going',
+    'blockers_count: 0',
+    '---',
+    '# HANDOFF',
+    '',
+    '## Goal',
+    goal,
+    '',
+  ].join('\n');
+}
+
+function setupRepoWithHandoff(project, goal) {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'x\n');
+  execFileSync('git', ['add', '-A'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['commit', '-m', 'init zeppelin scaffold', '--quiet'], { cwd: dir, stdio: 'ignore' });
+  writeHandoff(dir, v2Handoff(project, goal));
+  return dir;
+}
+
+function runHook(script, dir, storeDir, env = {}) {
+  return spawnSync('node', [script], {
+    cwd: dir,
+    input: JSON.stringify({ cwd: dir, source: 'startup' }),
+    encoding: 'utf8',
+    timeout: 15000,
+    env: {
+      ...process.env,
+      HANDOFF_DISABLE_POST_COMMIT_HOOK: '1',
+      HANDOFF_MAX_INJECT_CHARS: '4000',
+      HANDOFF_MEMORY_DIR: storeDir,
+      HANDOFF_MEMORY_BACKEND: 'jsonl',
+      ...env,
+    },
+  });
+}
+
+function additionalContextOf(result) {
+  assert.ok(result.stdout && result.stdout.trim(), 'expected stdout payload');
+  return JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+}
+
+test('SessionStart injects the memory tier with provenance + notes line', () => {
+  const storeDir = mkdtemp();
+  const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
+  seedStore(storeDir, 'demo-app');
+
+  const ctx = additionalContextOf(runHook(SESSION_START, dir, storeDir));
+  assert.ok(ctx.includes('## Memory'), 'memory section present');
+  assert.ok(ctx.includes('zeppelin trap'), 'project memory recalled');
+  assert.ok(ctx.includes('demo-app · 2026-09-10'), 'provenance: project + date');
+  assert.ok(/· \d+%/.test(ctx), 'provenance: confidence');
+  assert.ok(ctx.includes('[contrast]'), 'failure-contrast pair rides along');
+  assert.ok(
+    ctx.includes('keep .handoff/notes.md updated as you work — it survives compaction.'),
+    'notes convention line present'
+  );
+  assert.ok(ctx.length <= 4000, `injection stays under the ceiling (${ctx.length} chars)`);
+});
+
+test('SessionStart memory section respects the kill switch and first-run', () => {
+  const storeDir = mkdtemp();
+  const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
+  seedStore(storeDir, 'demo-app');
+
+  const off = additionalContextOf(runHook(SESSION_START, dir, storeDir, { HANDOFF_MEMORY: 'off' }));
+  assert.ok(!off.includes('## Memory'), 'HANDOFF_MEMORY=off suppresses the tier');
+  assert.ok(!off.includes('notes.md updated'), 'and the notes line');
+
+  const freshDir = mkdtemp(); // no store file at all
+  const fresh = additionalContextOf(runHook(SESSION_START, dir, freshDir));
+  assert.ok(!fresh.includes('## Memory'), 'first run skips silently');
+  assert.ok(!fresh.includes('notes.md updated'), 'no notes line without a store');
+});
+
+test('SessionStart survives a corrupt store (silent by default, note in verbose only)', () => {
+  const storeDir = mkdtemp();
+  fs.writeFileSync(path.join(storeDir, 'memory.jsonl'), '{not json\n');
+  fs.writeFileSync(path.join(storeDir, 'memory-index.json'), 'garbage');
+  const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
+
+  const quiet = additionalContextOf(runHook(SESSION_START, dir, storeDir));
+  assert.ok(!quiet.includes('## Memory'), 'corrupt store degrades to no memory section');
+  assert.ok(!quiet.includes('memory recall skipped'), 'no note without verbose');
+
+  const loud = additionalContextOf(runHook(SESSION_START, dir, storeDir, { HANDOFF_MEMORY_VERBOSE: '1' }));
+  assert.ok(loud.includes('memory recall skipped'), 'verbose mode names what was withheld and why');
+});
+
+test('PostCompact re-grounds via JSON additionalContext and still writes the checkpoint', () => {
+  const storeDir = mkdtemp();
+  const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
+  seedStore(storeDir, 'demo-app');
+
+  const result = runHook(POST_COMPACT, dir, storeDir, {});
+  assert.strictEqual(result.status, 0);
+  const trimmed = result.stdout.trim();
+  assert.ok(trimmed.startsWith('{') && trimmed.endsWith('}') && !trimmed.includes('\n'),
+    'single-line JSON when memory is active');
+  const parsed = JSON.parse(trimmed);
+  assert.strictEqual(parsed.hookSpecificOutput.hookEventName, 'PostCompact');
+  assert.ok(parsed.hookSpecificOutput.additionalContext.includes('just compacted'));
+  assert.ok(parsed.hookSpecificOutput.additionalContext.includes('zeppelin trap'));
+  assert.ok(fs.existsSync(path.join(dir, '.handoff', 'checkpoint.json')), 'checkpoint still written');
+
+  const off = runHook(POST_COMPACT, dir, storeDir, { HANDOFF_MEMORY: 'off' });
+  assert.ok(off.stdout.trim().startsWith('[handoff]'), 'memory off keeps the plain advisory line');
+});
+
+test('SessionEnd captures an episode (goal from HANDOFF, git-delta outcome) and folds notes.md', () => {
+  const storeDir = mkdtemp();
+  const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
+  fs.writeFileSync(path.join(dir, 'b.txt'), 'new work\n');
+  execFileSync('git', ['add', 'b.txt'], { cwd: dir, stdio: 'ignore' });
+  fs.mkdirSync(path.join(dir, '.handoff'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.handoff', 'notes.md'), '[2026-09-11T10:00:00Z] zeppelin valve note\n');
+
+  const result = runHook(SESSION_END, dir, storeDir, {});
+  assert.strictEqual(result.status, 0);
+  assert.ok(result.stdout.includes('Memory episode ep-1 recorded'), 'stdout names the episode');
+  assert.ok(result.stdout.includes('1 note(s) folded'), 'and the fold');
+
+  const { openStore } = require(path.join(MEMORY_DIR, 'store.js'));
+  const store = openStore({ dir: storeDir, backend: 'jsonl' });
+  const episodes = store.findEpisodes({ project: 'demo-app', goal: 'Ship the zeppelin dashboard' });
+  assert.strictEqual(episodes.length, 1);
+  assert.strictEqual(episodes[0].source, 'session-end');
+  assert.strictEqual(episodes[0].branch, 'main');
+  assert.ok(/b\.txt/.test(episodes[0].outcome), 'outcome carries the mechanical git delta');
+  assert.ok(episodes[0].notes.includes('zeppelin valve note'), 'notes.md folded into the episode');
+  store.close();
+  assert.strictEqual(fs.readFileSync(path.join(dir, '.handoff', 'notes.md'), 'utf8'), '', 'fold truncates the file');
+});
+
+test('SessionEnd without HANDOFF.md still captures with a mechanical goal label', () => {
+  const storeDir = mkdtemp();
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'x\n');
+  execFileSync('git', ['add', '-A'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['commit', '-m', 'init', '--quiet'], { cwd: dir, stdio: 'ignore' });
+
+  const result = runHook(SESSION_END, dir, storeDir, {});
+  assert.strictEqual(result.status, 0);
+
+  const { openStore } = require(path.join(MEMORY_DIR, 'store.js'));
+  const store = openStore({ dir: storeDir, backend: 'jsonl' });
+  const episodes = store.findEpisodes({ project: path.basename(dir), goal: 'Session on main' });
+  assert.strictEqual(episodes.length, 1, 'fallback goal used when no digest exists');
+  store.close();
+});
+
+for (const dir of cleanupDirs) cleanup(dir);
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed > 0 ? 1 : 0);

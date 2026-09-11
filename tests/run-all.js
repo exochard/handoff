@@ -44,6 +44,16 @@ function sanitizedEnv() {
   delete env.GIT_INDEX_FILE;
   delete env.GIT_COMMON_DIR;
   delete env.GIT_PREFIX;
+  // Strip ambient memory-store configuration so hook tests cannot touch (or
+  // read from) a real memory store by accident; memory tests set these
+  // explicitly per spawn.
+  delete env.HANDOFF_MEMORY_DIR;
+  delete env.HANDOFF_MEMORY_BACKEND;
+  delete env.HANDOFF_MEMORY;
+  delete env.HANDOFF_MEMORY_VERBOSE;
+  delete env.HANDOFF_MEMORY_INJECT_CHARS;
+  delete env.HANDOFF_MEMORY_LINK_FANOUT;
+  delete env.HANDOFF_MEMORY_EPISODE_CAP;
   return env;
 }
 
