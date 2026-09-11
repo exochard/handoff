@@ -43,10 +43,10 @@ agent picks this up next), not documentation for the repo.
   the whole body is small enough; Session Log is always trimmed to its last 2 entries.
   It also warns you when the recorded branch/commit no longer matches the actual working
   tree, and re-grounds you against a verified checkpoint right after a compaction.
-- `PreCompact` and `SessionEnd` hooks write a small, purely mechanical (zero LLM
-  judgment) git-state checkpoint to `.handoff/checkpoint.json` — not a reminder anyone
-  has to act on, an actual safety net that's there whether or not you remembered to run
-  `/handoff`.
+- `PreCompact`, `PostCompact`, and `SessionEnd` hooks write a small, purely mechanical
+  (zero LLM judgment) git-state checkpoint to `.handoff/checkpoint.json` — not a reminder
+  anyone has to act on, an actual safety net that's there whether or not you remembered
+  to run `/handoff`.
 - A plain `git` `post-commit` hook (installed automatically, local to your clone,
   never committed) nudges you in the terminal if `HANDOFF.md` falls behind `HEAD` — the
   one check here that runs independent of any Claude Code session being open at all.
@@ -111,7 +111,8 @@ Typical loop:
 1. Start a session.
 2. Work.
 3. Before ending it, run `/handoff`. (You don't have to catch every compaction manually —
-   `PreCompact`/`SessionEnd` checkpoint the git state automatically either way.)
+   `PreCompact`/`PostCompact`/`SessionEnd` checkpoint the git state automatically either
+   way.)
 4. Start a new session in the same project. The digest is auto-injected immediately;
    the always-valuable sections (Goal, What NOT to Retry, Next Step) come with it
    regardless of file size, and the rest follows if the file is small enough — otherwise
@@ -124,15 +125,15 @@ Optional env vars:
 - `HANDOFF_BODY_INJECT_THRESHOLD` (default `6000` chars, roughly 1500 tokens) — the
   cutoff below which Current State, Decisions Made, and Open Questions / Blockers are
   injected in full instead of withheld.
-- `HANDOFF_SECTION_CAP_CHARS` (default `3000` chars) — the per-section cap on Goal, What
-
-`HANDOFF_MAX_INJECT_CHARS` (default 4000) is a hard ceiling on the entire injected
-payload. The per-section caps bound each section; this bounds the sum. On a 46k-char
-HANDOFF.md the injection measured 11,631 chars before this existed and 3,846 after.
-When it bites, sections are shortened lowest-priority first — Next Step and What NOT to
-Retry lose characters last, because they are what a resuming session actually needs —
-and anything shortened says so.
-  NOT to Retry, and Next Step, the three sections injected regardless of total file size.
+- `HANDOFF_SECTION_CAP_CHARS` (default `3000` chars) — the per-section cap on Goal,
+  What NOT to Retry, and Next Step, the three sections injected regardless of total
+  file size.
+- `HANDOFF_MAX_INJECT_CHARS` (default `4000`) — a hard ceiling on the entire injected
+  payload. The per-section caps bound each section; this bounds the sum. On a 46k-char
+  HANDOFF.md the injection measured 11,631 chars before this existed and 3,846 after.
+  When it bites, sections are shortened lowest-priority first — Next Step and What NOT
+  to Retry lose characters last, because they are what a resuming session actually
+  needs — and anything shortened says so.
 - `HANDOFF_POST_COMMIT_STALE_COMMITS` (default `3`) — how many commits `HANDOFF.md`/
   `.handoff/checkpoint.json` can fall behind `HEAD` before the post-commit hook (see
   below) nudges you.
@@ -142,6 +143,11 @@ and anything shortened says so.
 - `HANDOFF_DISABLE_POST_COMMIT_HOOK` (unset by default) — set to any non-empty value to
   stop `SessionStart` from installing or maintaining the post-commit hook at all, and
   leave any hook already installed exactly as it is.
+- `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` (Claude Code's own knob, unset by default) —
+  `SessionEnd` hooks share a ~1.5s budget across all plugins, and a plugin cannot raise
+  that budget with its own per-hook timeout. Handoff's checkpoint script is a few short
+  `git` calls (~0.02s measured cold), far inside the budget; if a pathological repo ever
+  needs more, this env var raises the budget explicitly.
 
 ## Design notes
 
@@ -210,9 +216,8 @@ keep it standalone, offline, and zero-dependency like the rest of the plugin.
 
 ## Versioning
 
-Handoff is `1.0.0`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
+Handoff is `2.1.0`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
 and `package.json` — all three must agree. See `CHANGELOG.md` for release history.
-plugin, not a lockstep component of Handoff.
 
 ## License
 

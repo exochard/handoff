@@ -14,7 +14,7 @@ immediately instead of spending tokens re-reading the codebase and re-deriving w
 already figured out.
 
 `HANDOFF.md` (and the plugin's own `.handoff/` directory, a mechanical git-state
-checkpoint written by the `PreCompact`/`SessionEnd` hooks — see their descriptions in
+checkpoint written by the `PreCompact`/`PostCompact`/`SessionEnd` hooks — see their descriptions in
 this plugin) are local scratch state, not project artifacts: neither should be committed
 to git. Step 1 below ensures both are gitignored.
 
@@ -312,7 +312,7 @@ never delete or reorder prior entries. One line each, two only if truly necessar
   `next_step` genuinely one line each regardless, since those two are read every single
   time, even when the rest of the body isn't.
 - `.handoff/checkpoint.json` is a separate, purely mechanical file this plugin's
-  `PreCompact`/`SessionEnd` hooks maintain automatically (zero LLM judgment, git state
+  `PreCompact`/`PostCompact`/`SessionEnd` hooks maintain automatically (zero LLM judgment, git state
   only). Do not hand-edit it and don't treat it as a substitute for this command — it
   exists to correct for what a lossy auto-summary might lose after compaction, not to
   replace a real handoff.

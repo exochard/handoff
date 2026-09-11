@@ -8,9 +8,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `receipts` is gone. It had been shelved since 2026-07-11 with its hooks disabled, so
   installing it did nothing at all. A second plugin that installs and then sits inert is not
-  a shipped product. The idea survives in `docs/ROADMAP.md` as the flagship next plugin,
-  along with the lesson its detector taught: look for the absence of mechanical evidence,
-  not for claims in prose.
+  a shipped product. As of 2026-09-11 the idea itself is superseded: the family roadmap's
+  receipts plugin is cancelled by owner decision, so the surviving artifact is the lesson
+  its detector taught — look for the absence of mechanical evidence, not for claims in
+  prose. (The orphaned `.receipts/` ledgers this repo still had on disk were deleted in
+  the same pass; the gitignore entries went with them.)
 - Hook ids are `handoff:*` rather than `kairos:*`, finishing the rename started in
   `96d95de`.
 

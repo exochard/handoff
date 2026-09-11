@@ -85,7 +85,7 @@ this isn't a git repository — nothing to compare against.
 
 **Checkpoint cross-check:** if `.handoff/checkpoint.json` exists at the project root,
 read it too — this is mechanical git-state written automatically by the `PreCompact`/
-`SessionEnd` hooks, safe to read on any `source` (not just `compact`; that gating only
+`PostCompact`/`SessionEnd` hooks, safe to read on any `source` (not just `compact`; that gating only
 controls whether `SessionStart` injects it automatically, it doesn't make the file itself
 off-limits to read here). If its `git.dirty` is `false` and `git.changed_files` is empty,
 the working tree was already clean as of its `written_at` timestamp. If the file's
@@ -171,6 +171,6 @@ unreadable. You may need to recreate it with /handoff.`
   for where those strings come from.
 - The checkpoint cross-check in Step 2.5 exists because `.handoff/checkpoint.json` is
   often more current than `HANDOFF.md` itself (it's rewritten mechanically on every
-  `PreCompact`/`SessionEnd`, while `HANDOFF.md` only updates when `/handoff` runs) — use it
+  `PreCompact`/`PostCompact`/`SessionEnd`, while `HANDOFF.md` only updates when `/handoff` runs) — use it
   to catch a "Next Step" that's already been completed instead of taking the file's word
   for it.

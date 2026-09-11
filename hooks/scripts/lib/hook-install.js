@@ -7,7 +7,7 @@
  * is the sole place handoff ever writes into .git/hooks/, since Claude Code's
  * own plugin schema has no install-time/first-load lifecycle event to hook
  * into instead (confirmed: hooks/hooks.json only supports SessionStart /
- * PreCompact / SessionEnd).
+ * PreCompact / PostCompact / SessionEnd).
  *
  * Never touches anything it doesn't recognize as its own: skips entirely if
  * core.hooksPath is already configured to something else (another tool, e.g.

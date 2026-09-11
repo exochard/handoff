@@ -1,10 +1,7 @@
-# Kairos plugin's own local/mechanical state — never tracked (see commands/kairos.md
+# handoff plugin's own local/mechanical state — never tracked (see commands/handoff.md
 # Step 1, and README.md's "Gitignored by design" note).
 HANDOFF.md
 .handoff/
-
-# Receipts plugin's own local/mechanical state — never tracked.
-.receipts/
 
 # Harmless if this project never gains any (zero runtime deps by design), but
 # a plain Node project convention worth having regardless.
