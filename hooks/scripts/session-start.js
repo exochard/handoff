@@ -30,23 +30,24 @@
  *      regardless of body size, since it's append-only and strictly
  *      historical — old entries are cheaply available by reading the file.
  *      Whichever marker fires is the literal first line of the injected
- *      context — commands/handoff-resume.md's Step 0 depends on seeing that
- *      exact string to decide whether to give a condensed recap, surface
- *      only the withheld sections, or fall back to a full re-briefing. See
- *      lib/format.js for the marker constants.
+ *      context — skills/handoff-resume/SKILL.md's Step 0 depends on seeing
+ *      that exact string to decide whether to give a condensed recap,
+ *      surface only the withheld sections, or fall back to a full
+ *      re-briefing. See lib/format.js for the marker constants.
  *   5. Session naming + file watch: the emitted JSON also carries
  *      hookSpecificOutput.sessionTitle (project + branch + status; only on
  *      startup/resume/fork, never over a user-set session_title) and
  *      hookSpecificOutput.watchPaths ([HANDOFF.md] while it exists), per
- *      the current Claude Code hooks reference; older clients ignore both.
+ *      the current hooks reference; older clients ignore both.
  *   6. Savings signal: real injected-chars vs. real on-disk file size.
+ *   7. Memory tier: auto-recall from the shared memory store (lib/memory-
+ *      inject.js) as a ceiling-trimmable section with provenance labels;
+ *      skipped silently on first run or HANDOFF_MEMORY=off.
  *
  * On frontmatter parse failure (legacy pre-v2 HANDOFF.md, or a corrupted
  * file), falls back to v1-style full-file injection with an upgrade note
- * instead of erroring.
- *
- * Every branch is wrapped so any unexpected error still exits 0 silently —
- * this hook must never break session start.
+ * instead of erroring. Every branch is wrapped so any unexpected error
+ * still exits 0 silently — this hook must never break session start.
  */
 
 const fs = require('fs');
@@ -67,6 +68,7 @@ const {
   formatWithheldSections,
   formatSavingsLine,
 } = require('./lib/format.js');
+const memoryInject = require('./lib/memory-inject.js');
 
 const DEFAULT_BODY_THRESHOLD = 6000;
 // Hard ceiling on the whole injected payload. The per-section caps below bound
@@ -92,8 +94,10 @@ const SESSION_LOG_MAX_ENTRIES = 2;
 
 // Which sections give up characters last when the ceiling bites. A resuming
 // session needs to know what to do next and which walls it has already walked
-// into; the goal it can reread from the file.
-const TRIM_PRIORITY = ['Next Step', 'What NOT to Retry', 'Goal'];
+// into; the goal it can reread from the file. Memory rides above the
+// threshold-tier sections but yields to the big three — it is valuable
+// context, not the task itself.
+const TRIM_PRIORITY = ['Next Step', 'What NOT to Retry', 'Goal', memoryInject.MEMORY_HEADING];
 
 function readStdin() {
   try {
@@ -133,7 +137,7 @@ function emit(additionalContext) {
     additionalContext,
   };
   // sessionTitle / watchPaths are SessionStart hookSpecificOutput fields per
-  // the current hooks reference; older Claude Code ignores unknown fields.
+  // the hooks reference; older clients ignore unknown fields.
   if (sessionExtras.sessionTitle) hookSpecificOutput.sessionTitle = sessionExtras.sessionTitle;
   if (sessionExtras.watchPaths) hookSpecificOutput.watchPaths = sessionExtras.watchPaths;
   process.stdout.write(JSON.stringify({ hookSpecificOutput }));
@@ -160,12 +164,10 @@ function buildSessionTitle(source, presetTitle, root, digest) {
   return title;
 }
 
-// Set at most once per run, right after resolving root, if this is the very
-// first time the post-commit staleness hook gets installed in this project.
-// Every exit point after that uses finish() (not a bare process.exit(0) or a
-// standalone emit()) so the one-time disclosure surfaces even down paths
-// that would otherwise produce zero stdout (no HANDOFF.md yet, empty file,
-// etc.) — see lib/hook-install.js for what's actually being installed.
+// Set at most once per run (first install of the post-commit staleness hook
+// in this project). Every exit after that goes through finish() so the
+// one-time disclosure surfaces even on paths with zero stdout — see
+// lib/hook-install.js for what is being installed.
 let pendingHookAnnouncement = null;
 
 function finish(additionalContext) {
@@ -214,9 +216,8 @@ function renderCappedSection(sections, heading, cap) {
   const raw = findSection(sections, heading);
   if (!raw) return `## ${heading}\n(not found in HANDOFF.md)`;
   if (raw.length <= cap) return `## ${heading}\n${raw}`;
-  // Keep the tail, not the head: entries are appended over time, so the most
-  // recently learned/decided content is at the end — that's what should
-  // survive truncation, not the oldest entries.
+  // Keep the tail, not the head: entries accumulate over time, so the most
+  // recent content is what should survive truncation, not the oldest.
   const truncated =
     `[...truncated at ${cap} chars — earliest content cut, most recent ${cap} chars of "${heading}" shown below; read HANDOFF.md directly for the rest]\n\n` +
     raw.slice(-cap);
@@ -249,14 +250,12 @@ function renderSessionLog(sections) {
 
 /**
  * Shrink rendered sections until the whole payload fits under the ceiling.
- *
- * Works lowest-priority-first and in passes, halving the allowance each round
- * rather than computing an exact allocation: sections carry framing text whose
- * length is awkward to predict, and a loop that measures the real assembled
- * string cannot be wrong about the result the way arithmetic can.
- *
- * Nothing is dropped in silence. A shortened section keeps its heading and says
- * it was trimmed, so a reader always knows to open the file.
+ * Works lowest-priority-first in passes, halving the allowance each round
+ * rather than computing an exact allocation: sections carry framing text
+ * whose length is awkward to predict, and a loop that measures the real
+ * assembled string cannot be wrong about the result the way arithmetic
+ * can. Nothing is dropped in silence: a shortened section keeps its
+ * heading and says it was trimmed.
  */
 function fitToCeiling(sectionTexts, ceiling, overhead) {
   const budget = ceiling - overhead;
@@ -310,8 +309,7 @@ function main() {
     if (input && typeof input.source === 'string') {
       source = input.source;
     }
-    // source "fork" behaves like "startup" below (nothing keys off it beyond
-    // the title set); before v2.1.214 forked sessions reported "resume".
+    // "fork" behaves like "startup"; before v2.1.214 forked sessions reported "resume".
     if (input && typeof input.session_title === 'string') {
       presetSessionTitle = input.session_title;
     }
@@ -457,6 +455,11 @@ function main() {
   }
 
   sectionTexts.push(renderSessionLog(parsedSections));
+
+  // Memory tier: auto-recall from the shared store as a real, ceiling-
+  // trimmable section (heading in TRIM_PRIORITY). First-run and
+  // HANDOFF_MEMORY=off skip silently; never throws into session start.
+  memoryInject.attachMemoryTier({ sectionTexts, bodySections, root, digest });
 
   // Overhead is everything that is not a section: markers, checkpoint block,
   // withheld note, savings line. Measured, not estimated.

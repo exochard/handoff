@@ -90,6 +90,13 @@ function commitsAhead(cwd, fromSha) {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Up to `limit` recent commit subjects, newest first — recall seed terms. */
+function recentCommitSubjects(cwd, limit = 5) {
+  const out = run(cwd, ['log', `-${limit}`, '--pretty=%s']);
+  if (out === null) return [];
+  return out.split('\n').map((s) => s.trim()).filter((s) => s.length > 0);
+}
+
 function coreHooksPath(cwd) {
   const out = run(cwd, ['config', '--get', 'core.hooksPath']);
   if (out === null) return null;
@@ -105,6 +112,7 @@ module.exports = {
   diffStat,
   changedFiles,
   commitsAhead,
+  recentCommitSubjects,
   coreHooksPath,
   MAX_CHANGED_FILES_DEFAULT,
 };
