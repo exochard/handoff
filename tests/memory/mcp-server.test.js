@@ -248,7 +248,7 @@ async function main() {
       const status = JSON.parse(res.result.content[0].text);
       assert.strictEqual(status.backend, 'sqlite');
       assert.strictEqual(status.dir, dir);
-      assert.strictEqual(status.schemaVersion, 1);
+      assert.strictEqual(status.schemaVersion, 2);
       assert.strictEqual(status.halfLifeDays, 30);
       assert.ok(status.counts.facts >= 1, 'earlier tools in this file wrote facts');
       assert.ok(/FTS5/.test(status.backendReason));

@@ -3,8 +3,14 @@
 
 /**
  * Read path for the memory core: tokenize a context query, rank candidates
- * from the store, apply confidence decay, partition superseded/forgotten
- * rows, and format provenance-labeled results.
+ * from the store, apply confidence decay, partition superseded/forgotten/
+ * no-longer-valid rows, and format provenance-labeled results.
+ *
+ * Bi-temporal reads: recall answers "what is true NOW" by default and
+ * "what was true at time T" via the as_of parameter. A fact is true at T
+ * when valid_from <= T < valid_to, with null bounds open. Decay is computed
+ * against the same reference time, so an as-of query presents the memory
+ * as it stood at T, not as it stands now.
  *
  * Ranking contract (both backends): searchTokens() returns text-match
  * candidates with score in (0, 1] where 1 is the best match of the window.
@@ -26,7 +32,7 @@
 const { tokenize } = require('./tokenize.js');
 const { effectiveConfidence, HALF_LIFE_DAYS } = require('./decay.js');
 
-const SEARCH_KINDS = ['fact', 'episode', 'pattern'];
+const SEARCH_KINDS = ['fact', 'episode', 'pattern', 'playbook'];
 const CANDIDATE_CAP = 50;
 
 function dayStamp(iso) {
@@ -38,6 +44,7 @@ function dayStamp(iso) {
 function fetchRow(store, kind, id) {
   if (kind === 'fact') return store.getFact(id);
   if (kind === 'episode') return store.getEpisode(id);
+  if (kind === 'playbook') return store.getPlaybook(id);
   return store.getPattern(id);
 }
 
@@ -47,6 +54,35 @@ function isSuperseded(store, factRow) {
   // created between same-subject+project rows (capture.recordFact).
   const siblings = store.findFacts({ subject: factRow.subject, project: factRow.project ?? null });
   return siblings.some((s) => s.supersedes_id === factRow.id);
+}
+
+/**
+ * Bi-temporal validity: a fact is true at `at` when
+ * valid_from <= at < valid_to, with both ends open when null. valid_from
+ * defaults to created_at, so facts recorded without explicit bounds are
+ * true from birth until superseded/closed.
+ */
+function isValidAt(factRow, atMs) {
+  const fromMs = Date.parse(factRow.valid_from || factRow.created_at);
+  if (!Number.isNaN(fromMs) && fromMs > atMs) return false;
+  if (factRow.valid_to !== null && factRow.valid_to !== undefined) {
+    const toMs = Date.parse(factRow.valid_to);
+    if (!Number.isNaN(toMs) && toMs <= atMs) return false;
+  }
+  return true;
+}
+
+/** Parse an as_of reference: Date, ISO string, or bare YYYY-MM-DD (end of that UTC day). */
+function parseAsOf(asOf, fallback) {
+  if (asOf === undefined || asOf === null) return fallback;
+  if (asOf instanceof Date) return asOf.getTime();
+  const s = String(asOf).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return Date.parse(`${s}T23:59:59.999Z`);
+  }
+  const ms = Date.parse(s);
+  if (Number.isNaN(ms)) throw new Error(`recall: unparsable as_of ${JSON.stringify(asOf)}`);
+  return ms;
 }
 
 function provenanceLine(row) {
@@ -61,21 +97,28 @@ function provenanceLine(row) {
         : `confidence: ${Math.round(row.confidence * 100)}%`
     );
   }
+  if (row.viaAssociation) parts.push('via association');
+  if (row.validTo) parts.push(`true until ${dayStamp(row.validTo)}`);
   return parts.join(' · ');
 }
 
 /**
- * recall(store, {query, project, limit, now}) -> { results, tombstones }
+ * recall(store, {query, project, limit, now, as_of}) -> { results, tombstones }
  *
  * results: normalized rows sorted by combined score, each carrying
  *   { kind, id, title, detail, project, score, confidence?,
  *     effectiveConfidence?, learnedAt, forgotten: false }
  * tombstones: forgotten facts matching the query, same shape with
  *   forgotten: true — presented separately, never as active memory.
+ * as_of (Date | ISO string | YYYY-MM-DD): ask what was true at that time
+ *   instead of what is true now.
  */
-function recall(store, { query, project = null, limit = 8, now = new Date() } = {}) {
+function recall(store, { query, project = null, limit = 8, now = new Date(), as_of = null } = {}) {
   const tokens = tokenize(query);
   if (tokens.length === 0) return { results: [], tombstones: [], tokens };
+
+  const asOfMs = parseAsOf(as_of, now instanceof Date ? now.getTime() : Date.parse(now));
+  const decayAt = new Date(asOfMs);
 
   const wanted = Math.max(1, Math.trunc(Number(limit)) || 8);
   const candidates = store.searchTokens({
@@ -93,13 +136,28 @@ function recall(store, { query, project = null, limit = 8, now = new Date() } = 
 
     if (candidate.kind === 'fact') {
       if (row.forgotten) {
-        tombstones.push(normalizeRow(store, candidate, row, now));
+        // Tombstones surface regardless of as_of: "you asked to forget
+        // this" is a fact about the store, not about the world.
+        if (as_of === null) tombstones.push(normalizeRow(store, candidate, row, decayAt));
         continue;
       }
-      if (isSuperseded(store, row)) continue;
+      if (!isValidAt(row, asOfMs)) continue;
+      // "Now" excludes chain-superseded rows outright. As-of queries trust
+      // valid_to instead — the whole point of bi-temporal recall is seeing
+      // the superseded August fact from September — and only fall back to
+      // the chain check for legacy rows superseded before valid_to existed.
+      if (as_of === null || row.valid_to === null) {
+        if (isSuperseded(store, row)) continue;
+      }
     }
 
-    results.push(normalizeRow(store, candidate, row, now));
+    const normalized = normalizeRow(store, candidate, row, decayAt);
+    // Demoted playbooks stay findable but sink: the memory says this
+    // procedure stopped working, so it must not compete with live ones.
+    if (normalized.playbookStatus === 'demoted') {
+      normalized.score = round4(normalized.score * 0.25);
+    }
+    results.push(normalized);
   }
 
   results.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
@@ -126,6 +184,8 @@ function normalizeRow(store, candidate, row, now) {
       confidence: row.confidence,
       effectiveConfidence: round4(eff),
       learnedAt: row.created_at,
+      validFrom: row.valid_from,
+      validTo: row.valid_to,
       forgotten: row.forgotten === true,
     };
   }
@@ -134,13 +194,31 @@ function normalizeRow(store, candidate, row, now) {
     return {
       ...base,
       title: row.goal,
-      detail: [row.outcome ? `outcome: ${row.outcome}` : null, row.digest || null]
+      detail: [row.outcome ? `outcome: ${row.outcome}` : null, row.digest || null, row.notes ? `notes: ${row.notes.trim()}` : null]
         .filter(Boolean)
         .join('\n'),
       project: row.project,
       branch: row.branch,
       source: row.source,
       learnedAt: row.started_at,
+      forgotten: false,
+    };
+  }
+
+  if (candidate.kind === 'playbook') {
+    const eff = effectiveConfidence(row.status === 'demoted' ? 0 : 0.8, row.last_applied_at || row.created_at, now);
+    return {
+      ...base,
+      title: row.name,
+      detail: [row.preconditions ? `preconditions: ${row.preconditions}` : null, row.steps]
+        .filter(Boolean)
+        .join('\n'),
+      project: row.project,
+      playbookStatus: row.status,
+      verifyCommand: row.verify_command,
+      confidence: row.status === 'demoted' ? 0 : 0.8,
+      effectiveConfidence: round4(eff),
+      learnedAt: row.created_at,
       forgotten: false,
     };
   }
@@ -177,6 +255,9 @@ const KIND_LABELS = {
   episode: 'episode',
   worked: 'pattern (worked)',
   avoid: 'pattern (avoid)',
+  'playbook-candidate': 'playbook (candidate)',
+  'playbook-verified': 'playbook (verified)',
+  'playbook-demoted': 'playbook (demoted)',
 };
 
 /**
@@ -196,7 +277,7 @@ function formatForInjection({ results = [], tombstones = [] } = {}) {
   if (results.length > 0) {
     lines.push(`[memory recall: ${results.length} result${results.length === 1 ? '' : 's'}]`);
     for (const r of results) {
-      const label = KIND_LABELS[r.factKind || r.patternKind || r.kind] || r.kind;
+      const label = KIND_LABELS[r.playbookStatus ? `playbook-${r.playbookStatus}` : r.factKind || r.patternKind || r.kind] || r.kind;
       lines.push(`- [${label}] ${r.title}`);
       lines.push(`  ${provenanceLine(r)}`);
       const detail = r.detail && r.detail !== r.title ? excerpt(r.detail) : '';
@@ -215,4 +296,4 @@ function formatForInjection({ results = [], tombstones = [] } = {}) {
   return lines.join('\n');
 }
 
-module.exports = { recall, formatForInjection, tokenize, HALF_LIFE_DAYS };
+module.exports = { recall, formatForInjection, tokenize, HALF_LIFE_DAYS, isValidAt, parseAsOf };

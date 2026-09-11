@@ -266,6 +266,53 @@ for (const backend of ['sqlite', 'jsonl']) {
     assert.strictEqual(formatForInjection(out), '[memory recall: no matching memories]');
     store.close();
   });
+
+  test(`${backend}: bi-temporal recall — supersession closes valid_to; as_of returns what was true then`, () => {
+    const store = makeStore();
+    const t1 = '2026-08-01T12:00:00Z';
+    const t2 = '2026-09-01T12:00:00Z';
+    const v1 = capture.recordFact(store, { subject: 'Release target', content: 'ship in August', now: t1 });
+    const v2 = capture.recordFact(store, { subject: 'Release target', content: 'ship in September', now: t2 });
+
+    // the chain is wired in BOTH directions
+    assert.strictEqual(v2.fact.supersedes_id, v1.fact.id);
+    assert.strictEqual(store.getFact(v1.fact.id).valid_to, v2.fact.valid_from);
+
+    // now: only the September fact is true
+    const nowOut = recall(store, { query: 'release target ship', now: t2 });
+    const liveFacts = nowOut.results.filter((r) => r.kind === 'fact');
+    assert.strictEqual(liveFacts.length, 1);
+    assert.strictEqual(liveFacts[0].detail, 'ship in September');
+
+    // as_of mid-August: the August fact was true then
+    const asOfOut = recall(store, { query: 'release target ship', now: t2, as_of: '2026-08-15T00:00:00Z' });
+    const thenFacts = asOfOut.results.filter((r) => r.kind === 'fact');
+    assert.strictEqual(thenFacts.length, 1, `expected exactly the August fact, got ${JSON.stringify(thenFacts.map((f) => f.detail))}`);
+    assert.strictEqual(thenFacts[0].detail, 'ship in August');
+    store.close();
+  });
+
+  test(`${backend}: as_of supports bare dates (end of that UTC day) and explicit valid_from`, () => {
+    const store = makeStore();
+    capture.recordFact(store, {
+      subject: 'Free tier', content: 'a free tier exists for hobby users',
+      now: '2026-08-20T09:00:00Z', valid_from: '2026-06-01T00:00:00Z',
+    });
+    // true since June, so a bare-date as_of in July sees it
+    const july = recall(store, { query: 'free tier hobby', now: T0, as_of: '2026-07-04' });
+    assert.strictEqual(july.results.filter((r) => r.kind === 'fact').length, 1);
+    // explicit valid_from in the future excludes it from earlier as_of queries
+    capture.recordFact(store, {
+      subject: 'Billing', content: 'paid plans only from launch',
+      now: '2026-08-20T09:00:00Z', valid_from: '2026-09-01T00:00:00Z',
+    });
+    const august = recall(store, { query: 'billing paid plans', now: T0, as_of: '2026-08-15T00:00:00Z' });
+    assert.strictEqual(august.results.filter((r) => r.kind === 'fact').length, 0);
+    const september = recall(store, { query: 'billing paid plans', now: T0, as_of: '2026-09-15T00:00:00Z' });
+    assert.strictEqual(september.results.filter((r) => r.kind === 'fact').length, 1);
+    assert.throws(() => recall(store, { query: 'billing', as_of: 'not a date' }), /as_of/);
+    store.close();
+  });
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

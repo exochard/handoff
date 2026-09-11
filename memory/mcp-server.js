@@ -48,15 +48,17 @@ const TOOLS = [
   {
     name: 'memory_recall',
     description:
-      'Recall ranked memories (facts, episodes, patterns) matching a natural-language query. ' +
+      'Recall ranked memories (facts, episodes, patterns, playbooks) matching a natural-language query. ' +
       'Results are labeled with project, learned date, and decayed confidence. Forgotten facts ' +
-      'matching the query are reported separately as tombstones, never as active memory.',
+      'matching the query are reported separately as tombstones, never as active memory. ' +
+      'Pass as_of (ISO date or YYYY-MM-DD) to ask what was true at that time instead of what is true now.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Natural-language context to search memory for.' },
         project: { type: 'string', description: 'Optional project scope. Global (project-less) memories always match.' },
         limit: { type: 'number', description: 'Maximum results (default 8).' },
+        as_of: { type: 'string', description: 'Optional "what was true at" time (ISO-8601 or YYYY-MM-DD, interpreted as end of that UTC day).' },
       },
       required: ['query'],
     },
@@ -143,7 +145,7 @@ function dispatchTool(store, name, args = {}) {
       const query = requireString(args, 'query');
       const project = typeof args.project === 'string' && args.project.trim() !== '' ? args.project.trim() : null;
       const limit = optionalNumber(args, 'limit', 8);
-      const out = recall(store, { query, project, limit });
+      const out = recall(store, { query, project, limit, as_of: args.as_of === undefined ? null : args.as_of });
       return textResult(formatForInjection(out));
     }
     case 'memory_remember': {

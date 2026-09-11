@@ -5,10 +5,11 @@
  * SQLite storage backend (node:sqlite DatabaseSync) for the memory core.
  *
  * One file, <dir>/memory.db. FTS5 virtual table memory_fts holds every
- * searchable text (facts: subject + content; episodes: goal + outcome +
- * digest; patterns: content) with kind/row_id labels for join-back and
- * removal. Facts keep their FTS row when forgotten (tombstones must stay
- * matchable); episodes and patterns lose theirs on real DELETE.
+ * searchable text with kind/row_id labels for join-back and removal. Facts
+ * keep their FTS row when forgotten (tombstones must stay matchable);
+ * episodes and patterns lose theirs on real DELETE; archived episodes keep
+ * theirs (the archive is a move, not a disappearance — old text stays
+ * searchable via the archive table).
  *
  * searchTokens() returns up to `cap` candidates ranked by FTS5 bm25,
  * normalized so the best match scores 1 — the JSONL backend normalizes its
@@ -23,42 +24,20 @@ const {
   validateEpisode,
   validateFact,
   validatePattern,
+  validateLink,
+  validatePlaybook,
 } = require('./schema.js');
-const { tokenize } = require('./tokenize.js');
+const {
+  idKind,
+  searchTextFor,
+  rowToEpisode,
+  rowToFact,
+  rowToPattern,
+  rowToLink,
+  rowToPlaybook,
+} = require('./rows.js');
 
-function ftsTextFor(kind, row) {
-  if (kind === 'fact') return `${row.subject}\n${row.content}`;
-  if (kind === 'episode') return `${row.goal}\n${row.outcome || ''}\n${row.digest || ''}`;
-  return row.content;
-}
-
-function rowToEpisode(r) {
-  if (!r) return null;
-  return {
-    id: r.id, project: r.project, project_path: r.project_path, branch: r.branch,
-    started_at: r.started_at, ended_at: r.ended_at, goal: r.goal, outcome: r.outcome,
-    digest: r.digest, source: r.source,
-  };
-}
-
-function rowToFact(r) {
-  if (!r) return null;
-  return {
-    id: r.id, project: r.project, kind: r.kind, subject: r.subject, content: r.content,
-    confidence: r.confidence, created_at: r.created_at, last_confirmed_at: r.last_confirmed_at,
-    source_episode_id: r.source_episode_id, supersedes_id: r.supersedes_id,
-    forgotten: r.forgotten === 1,
-  };
-}
-
-function rowToPattern(r) {
-  if (!r) return null;
-  return {
-    id: r.id, project: r.project, fingerprint: r.fingerprint, kind: r.kind,
-    content: r.content, success_count: r.success_count, fail_count: r.fail_count,
-    last_seen_at: r.last_seen_at, confidence: r.confidence,
-  };
-}
+const EPISODE_COLS = 'id, project, project_path, branch, started_at, ended_at, goal, outcome, digest, source, notes';
 
 function openSqliteStore(dir, reason) {
   const { DatabaseSync } = require('node:sqlite');
@@ -68,59 +47,92 @@ function openSqliteStore(dir, reason) {
 
   const stmts = {
     nextSeq: db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1 RETURNING value'),
-    getSeq: db.prepare('SELECT value FROM schema_meta WHERE key = ?'),
     insertEpisode: db.prepare(
-      'INSERT INTO episodes (id, project, project_path, branch, started_at, ended_at, goal, outcome, digest, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      `INSERT INTO episodes (${EPISODE_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ),
     getEpisode: db.prepare('SELECT * FROM episodes WHERE id = ?'),
     findEpisodes: db.prepare('SELECT * FROM episodes WHERE project = ? AND goal = ?'),
     deleteEpisode: db.prepare('DELETE FROM episodes WHERE id = ?'),
+    appendEpisodeNote: db.prepare('UPDATE episodes SET notes = notes || ? WHERE id = ? RETURNING *'),
+    archiveEpisode: db.prepare('DELETE FROM episodes WHERE id = ? RETURNING *'),
+    insertArchivedEpisode: db.prepare(
+      `INSERT INTO archived_episodes (${EPISODE_COLS}, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
+    listArchivedEpisodes: db.prepare('SELECT * FROM archived_episodes ORDER BY started_at'),
     insertFact: db.prepare(
-      'INSERT INTO facts (id, project, kind, subject, content, confidence, created_at, last_confirmed_at, source_episode_id, supersedes_id, forgotten) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)'
+      'INSERT INTO facts (id, project, kind, subject, content, confidence, created_at, last_confirmed_at, source_episode_id, supersedes_id, forgotten, valid_from, valid_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)'
     ),
     getFact: db.prepare('SELECT * FROM facts WHERE id = ?'),
     findFactsBySubject: db.prepare('SELECT * FROM facts WHERE lower(subject) = lower(?) AND project IS ?'),
     updateFact: db.prepare(
-      'UPDATE facts SET last_confirmed_at = ?, forgotten = ?, confidence = ?, content = ? WHERE id = ? RETURNING *'
+      'UPDATE facts SET last_confirmed_at = ?, forgotten = ?, confidence = ?, content = ?, valid_from = ?, valid_to = ? WHERE id = ? RETURNING *'
     ),
     insertPattern: db.prepare(
-      'INSERT INTO patterns (id, project, fingerprint, kind, content, success_count, fail_count, last_seen_at, confidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO patterns (id, project, fingerprint, kind, content, success_count, fail_count, last_seen_at, confidence, verify_command) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ),
     getPattern: db.prepare('SELECT * FROM patterns WHERE id = ?'),
     getPatternByFingerprint: db.prepare('SELECT * FROM patterns WHERE fingerprint = ?'),
     updatePattern: db.prepare(
-      'UPDATE patterns SET kind = ?, content = ?, success_count = ?, fail_count = ?, last_seen_at = ?, confidence = ?, project = ? WHERE id = ? RETURNING *'
+      'UPDATE patterns SET kind = ?, content = ?, success_count = ?, fail_count = ?, last_seen_at = ?, confidence = ?, project = ?, verify_command = ? WHERE id = ? RETURNING *'
     ),
     deletePattern: db.prepare('DELETE FROM patterns WHERE id = ?'),
+    insertLink: db.prepare(
+      'INSERT INTO links (id, from_kind, from_id, to_kind, to_id, kind, strength, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ),
+    getLinkById: db.prepare('SELECT * FROM links WHERE id = ?'),
+    getLink: db.prepare('SELECT * FROM links WHERE from_id = ? AND to_id = ? AND kind = ?'),
+    getLinksFor: db.prepare('SELECT * FROM links WHERE (from_id = ? OR to_id = ?) AND strength >= ? ORDER BY strength DESC, id'),
+    updateLink: db.prepare('UPDATE links SET strength = ? WHERE id = ? RETURNING *'),
+    insertPlaybook: db.prepare(
+      'INSERT INTO playbooks (id, name, project, preconditions, steps, verify_command, success_count, fail_count, last_applied_at, status, created_from_pattern_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ),
+    getPlaybook: db.prepare('SELECT * FROM playbooks WHERE id = ?'),
+    getPlaybookByPattern: db.prepare('SELECT * FROM playbooks WHERE created_from_pattern_id = ?'),
+    updatePlaybook: db.prepare(
+      'UPDATE playbooks SET name = ?, project = ?, preconditions = ?, steps = ?, verify_command = ?, success_count = ?, fail_count = ?, last_applied_at = ?, status = ? WHERE id = ? RETURNING *'
+    ),
+    listPlaybooks: db.prepare('SELECT * FROM playbooks ORDER BY id'),
     ftsInsert: db.prepare('INSERT INTO memory_fts (text, kind, row_id) VALUES (?, ?, ?)'),
     ftsDelete: db.prepare('DELETE FROM memory_fts WHERE kind = ? AND row_id = ?'),
     countEpisodes: db.prepare('SELECT COUNT(*) AS n FROM episodes'),
+    countArchivedEpisodes: db.prepare('SELECT COUNT(*) AS n FROM archived_episodes'),
     countFacts: db.prepare('SELECT COUNT(*) AS n FROM facts'),
     countForgottenFacts: db.prepare('SELECT COUNT(*) AS n FROM facts WHERE forgotten = 1'),
     countSupersededFacts: db.prepare(
       'SELECT COUNT(*) AS n FROM facts f WHERE EXISTS (SELECT 1 FROM facts s WHERE s.supersedes_id = f.id)'
     ),
     countPatterns: db.prepare('SELECT COUNT(*) AS n FROM patterns'),
+    countLinks: db.prepare('SELECT COUNT(*) AS n FROM links'),
+    countPlaybooks: db.prepare('SELECT COUNT(*) AS n FROM playbooks'),
+    allFactsText: db.prepare("SELECT id, project, forgotten FROM facts"),
+    allEpisodesText: db.prepare('SELECT id, project FROM episodes'),
+    allPatternsText: db.prepare('SELECT id, project FROM patterns'),
+    allPlaybooksText: db.prepare('SELECT id, project FROM playbooks'),
   };
 
-  // Separately-cached prepared statements keyed by table, for project
-  // filtering of FTS hits (joining the FTS table per kind is simpler as a
-  // plain per-table lookup via getEpisode/getFact/getPattern).
   function nextId(kind) {
     const key = `seq:${kind}`;
     // RETURNING requires .get() (run() only reports changes/lastInsertRowid).
     const row = stmts.nextSeq.get(key, '1');
-    // schema_meta.value is TEXT; normalize whatever SQLite's affinity
-    // handed back so ids stay numeric-sorted strings.
     return `${kind}-${Number(row.value)}`;
   }
 
+  function getRaw(kind, id) {
+    if (kind === 'episode') return stmts.getEpisode.get(id);
+    if (kind === 'fact') return stmts.getFact.get(id);
+    if (kind === 'pattern') return stmts.getPattern.get(id);
+    if (kind === 'playbook') return stmts.getPlaybook.get(id);
+    return null;
+  }
+
   function projectOf(kind, id) {
-    const row =
-      kind === 'episode' ? stmts.getEpisode.get(id)
-      : kind === 'fact' ? stmts.getFact.get(id)
-      : stmts.getPattern.get(id);
+    const row = getRaw(kind, id);
     return row ? row.project : undefined;
+  }
+
+  function reindex(kind, row) {
+    stmts.ftsDelete.run(kind, row.id);
+    stmts.ftsInsert.run(searchTextFor(kind, row), kind, row.id);
   }
 
   const store = {
@@ -148,13 +160,14 @@ function openSqliteStore(dir, reason) {
         outcome: ep.outcome || null,
         digest: ep.digest || '',
         source: ep.source || 'manual',
+        notes: ep.notes || '',
       };
       stmts.insertEpisode.run(
         row.id, row.project, row.project_path, row.branch, row.started_at,
-        row.ended_at, row.goal, row.outcome, row.digest, row.source
+        row.ended_at, row.goal, row.outcome, row.digest, row.source, row.notes
       );
-      stmts.ftsInsert.run(ftsTextFor('episode', row), 'episode', row.id);
-      return row;
+      stmts.ftsInsert.run(searchTextFor('episode', row), 'episode', row.id);
+      return rowToEpisode(stmts.getEpisode.get(row.id));
     },
 
     getEpisode(id) {
@@ -164,6 +177,29 @@ function openSqliteStore(dir, reason) {
     findEpisodes({ project, goal } = {}) {
       if (typeof project !== 'string' || typeof goal !== 'string') return [];
       return stmts.findEpisodes.all(project, goal).map(rowToEpisode);
+    },
+
+    appendEpisodeNote(id, text, at) {
+      const line = `[${at}] ${text}\n`;
+      const row = stmts.appendEpisodeNote.get(line, String(id));
+      if (!row) return null;
+      return rowToEpisode(row);
+    },
+
+    archiveEpisode(id, at) {
+      const row = stmts.archiveEpisode.get(String(id));
+      if (!row) return null;
+      stmts.insertArchivedEpisode.run(
+        row.id, row.project, row.project_path, row.branch, row.started_at,
+        row.ended_at, row.goal, row.outcome, row.digest, row.source, row.notes || '',
+        at || new Date().toISOString()
+      );
+      stmts.ftsDelete.run('episode', String(id));
+      return rowToEpisode(row);
+    },
+
+    listArchivedEpisodes() {
+      return stmts.listArchivedEpisodes.all().map(rowToEpisode);
     },
 
     deleteEpisode(id) {
@@ -187,12 +223,15 @@ function openSqliteStore(dir, reason) {
         last_confirmed_at: f.last_confirmed_at || f.created_at,
         source_episode_id: f.source_episode_id || null,
         supersedes_id: f.supersedes_id || null,
+        valid_from: f.valid_from || f.created_at,
+        valid_to: f.valid_to !== undefined ? f.valid_to : null,
       };
       stmts.insertFact.run(
         row.id, row.project, row.kind, row.subject, row.content, row.confidence,
-        row.created_at, row.last_confirmed_at, row.source_episode_id, row.supersedes_id
+        row.created_at, row.last_confirmed_at, row.source_episode_id, row.supersedes_id,
+        row.valid_from, row.valid_to
       );
-      stmts.ftsInsert.run(ftsTextFor('fact', row), 'fact', row.id);
+      stmts.ftsInsert.run(searchTextFor('fact', row), 'fact', row.id);
       return rowToFact(stmts.getFact.get(row.id));
     },
 
@@ -214,14 +253,14 @@ function openSqliteStore(dir, reason) {
         forgotten: patch.forgotten !== undefined ? (patch.forgotten ? 1 : 0) : (existing.forgotten ? 1 : 0),
         confidence: patch.confidence !== undefined ? Number(patch.confidence) : existing.confidence,
         content: patch.content !== undefined ? patch.content : existing.content,
+        valid_from: patch.valid_from !== undefined ? patch.valid_from : existing.valid_from,
+        valid_to: patch.valid_to !== undefined ? patch.valid_to : (existing.valid_to ?? null),
       };
       const row = stmts.updateFact.get(
-        next.last_confirmed_at, next.forgotten, next.confidence, next.content, String(id)
+        next.last_confirmed_at, next.forgotten, next.confidence, next.content,
+        next.valid_from, next.valid_to, String(id)
       );
-      if (patch.content !== undefined) {
-        stmts.ftsDelete.run('fact', String(id));
-        stmts.ftsInsert.run(ftsTextFor('fact', rowToFact(row)), 'fact', String(id));
-      }
+      if (patch.content !== undefined) reindex('fact', rowToFact(row));
       return rowToFact(row);
     },
 
@@ -245,12 +284,13 @@ function openSqliteStore(dir, reason) {
         fail_count: Math.max(0, Math.trunc(Number(p.fail_count) || 0)),
         last_seen_at: p.last_seen_at,
         confidence: p.confidence === undefined ? 0.5 : Number(p.confidence),
+        verify_command: p.verify_command !== undefined ? p.verify_command : null,
       };
       stmts.insertPattern.run(
         row.id, row.project, row.fingerprint, row.kind, row.content,
-        row.success_count, row.fail_count, row.last_seen_at, row.confidence
+        row.success_count, row.fail_count, row.last_seen_at, row.confidence, row.verify_command
       );
-      stmts.ftsInsert.run(ftsTextFor('pattern', row), 'pattern', row.id);
+      stmts.ftsInsert.run(searchTextFor('pattern', row), 'pattern', row.id);
       return rowToPattern(stmts.getPattern.get(row.id));
     },
 
@@ -260,10 +300,9 @@ function openSqliteStore(dir, reason) {
       const next = { ...existing, ...patch, id: existing.id, fingerprint: existing.fingerprint };
       const row = stmts.updatePattern.get(
         next.kind, next.content, next.success_count, next.fail_count,
-        next.last_seen_at, next.confidence, next.project, String(id)
+        next.last_seen_at, next.confidence, next.project, next.verify_command, String(id)
       );
-      stmts.ftsDelete.run('pattern', String(id));
-      stmts.ftsInsert.run(ftsTextFor('pattern', rowToPattern(row)), 'pattern', String(id));
+      reindex('pattern', rowToPattern(row));
       return rowToPattern(row);
     },
 
@@ -308,14 +347,114 @@ function openSqliteStore(dir, reason) {
       }));
     },
 
+    allSearchTexts() {
+      const out = [];
+      for (const kind of ['fact', 'episode', 'pattern', 'playbook']) {
+        const table = kind === 'fact' ? stmts.allFactsText
+          : kind === 'episode' ? stmts.allEpisodesText
+          : kind === 'pattern' ? stmts.allPatternsText
+          : stmts.allPlaybooksText;
+        for (const r of table.all()) {
+          const row = getRaw(kind, r.id);
+          if (!row) continue;
+          out.push({ kind, id: r.id, project: r.project, forgotten: kind === 'fact' ? r.forgotten === 1 : false, text: searchTextFor(kind, row) });
+        }
+      }
+      return out;
+    },
+
+    insertLink(l) {
+      validateLink(l);
+      const row = {
+        id: l.id || nextId('link'),
+        from_kind: l.from_kind, from_id: l.from_id,
+        to_kind: l.to_kind, to_id: l.to_id,
+        kind: l.kind || 'co-occurs',
+        strength: l.strength === undefined ? 0.5 : Number(l.strength),
+        created_at: l.created_at,
+      };
+      stmts.insertLink.run(
+        row.id, row.from_kind, row.from_id, row.to_kind, row.to_id,
+        row.kind, row.strength, row.created_at
+      );
+      return rowToLink(stmts.getLinkById.get(row.id));
+    },
+
+    getLink(fromId, toId, kind) {
+      return rowToLink(stmts.getLink.get(String(fromId), String(toId), kind || 'co-occurs'));
+    },
+
+    getLinksFor(id, { minStrength = 0 } = {}) {
+      return stmts.getLinksFor.all(String(id), String(id), Number(minStrength) || 0).map(rowToLink);
+    },
+
+    updateLink(id, patch = {}) {
+      const strength = patch.strength === undefined ? null : Number(patch.strength);
+      if (strength === null || !Number.isFinite(strength)) return null;
+      return rowToLink(stmts.updateLink.get(strength, String(id)));
+    },
+
+    insertPlaybook(p) {
+      validatePlaybook(p);
+      const row = {
+        id: p.id || nextId('pb'),
+        name: p.name,
+        project: p.project === undefined ? null : p.project,
+        preconditions: p.preconditions || '',
+        steps: p.steps,
+        verify_command: p.verify_command !== undefined ? p.verify_command : null,
+        success_count: Math.max(0, Math.trunc(Number(p.success_count) || 0)),
+        fail_count: Math.max(0, Math.trunc(Number(p.fail_count) || 0)),
+        last_applied_at: p.last_applied_at !== undefined ? p.last_applied_at : null,
+        status: p.status || 'candidate',
+        created_from_pattern_id: p.created_from_pattern_id || null,
+        created_at: p.created_at,
+      };
+      stmts.insertPlaybook.run(
+        row.id, row.name, row.project, row.preconditions, row.steps, row.verify_command,
+        row.success_count, row.fail_count, row.last_applied_at, row.status,
+        row.created_from_pattern_id, row.created_at
+      );
+      return rowToPlaybook(stmts.getPlaybook.get(row.id));
+    },
+
+    getPlaybook(id) {
+      return rowToPlaybook(stmts.getPlaybook.get(String(id)));
+    },
+
+    getPlaybookByPattern(patternId) {
+      return rowToPlaybook(stmts.getPlaybookByPattern.get(String(patternId)));
+    },
+
+    updatePlaybook(id, patch = {}) {
+      const existing = store.getPlaybook(id);
+      if (!existing) return null;
+      const next = { ...existing, ...patch, id: existing.id };
+      const row = stmts.updatePlaybook.get(
+        next.name, next.project, next.preconditions, next.steps, next.verify_command,
+        next.success_count, next.fail_count, next.last_applied_at, next.status, String(id)
+      );
+      reindex('playbook', rowToPlaybook(row));
+      return rowToPlaybook(row);
+    },
+
+    listPlaybooks({ project, status } = {}) {
+      return stmts.listPlaybooks.all()
+        .map(rowToPlaybook)
+        .filter((p) => (project === undefined || p.project === project) &&
+                       (status === undefined || p.status === status));
+    },
+
     counts() {
-      const superseded = stmts.countSupersededFacts.get().n;
       return {
         episodes: stmts.countEpisodes.get().n,
+        archivedEpisodes: stmts.countArchivedEpisodes.get().n,
         facts: stmts.countFacts.get().n,
         forgottenFacts: stmts.countForgottenFacts.get().n,
-        supersededFacts: superseded,
+        supersededFacts: stmts.countSupersededFacts.get().n,
         patterns: stmts.countPatterns.get().n,
+        links: stmts.countLinks.get().n,
+        playbooks: stmts.countPlaybooks.get().n,
       };
     },
 

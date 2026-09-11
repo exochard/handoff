@@ -6,15 +6,16 @@
  * used when node:sqlite or FTS5 is unavailable (older Node, stripped build).
  *
  * Log-structured: every write appends one JSON line to <dir>/memory.jsonl;
- * a row's current state is its LAST line; deleting an episode/pattern
- * appends an explicit tombstone line rather than rewriting the file. Load
- * is last-write-wins per id. The file grows by one line per write — at
+ * a row's current state is its LAST line; deletes and archives append
+ * explicit operation lines rather than rewriting the file. Load is
+ * last-write-wins per id. The file grows by one line per write — at
  * personal-memory scale that is years of headroom, and the design is
  * append-only by contract, not by hope.
  *
- * Search uses an in-memory inverted index (token -> postings) persisted
- * alongside in <dir>/memory-index.json, keyed to the log's line count: on
- * open, a stale or absent index is rebuilt from the log and re-persisted.
+ * Rows are schemaless; fields added by later schema versions (bi-temporal
+ * bounds, notes, verify commands) simply appear, and rows.js normalizes
+ * older rows at read time. Search uses the shared token-index machinery
+ * (jsonl-index.js) persisted alongside the log.
  *
  * searchTokens() scores by query-token coverage (matched distinct tokens /
  * total distinct tokens), tie-broken by total occurrences, so a document
@@ -30,65 +31,39 @@ const {
   validateEpisode,
   validateFact,
   validatePattern,
+  validateLink,
+  validatePlaybook,
 } = require('./schema.js');
-const { tokenize } = require('./tokenize.js');
-
-function searchTextFor(kind, row) {
-  if (kind === 'fact') return `${row.subject}\n${row.content}`;
-  if (kind === 'episode') return `${row.goal}\n${row.outcome || ''}\n${row.digest || ''}`;
-  return row.content;
-}
+const {
+  searchTextFor,
+  rowToEpisode,
+  rowToFact,
+  rowToPattern,
+  rowToLink,
+  rowToPlaybook,
+} = require('./rows.js');
+const { createTokenIndex } = require('./jsonl-index.js');
 
 function openJsonlStore(dir, reason) {
   const logFile = path.join(dir, 'memory.jsonl');
   const indexFile = path.join(dir, 'memory-index.json');
 
-  const state = { episode: new Map(), fact: new Map(), pattern: new Map() };
-  const deleted = new Set(); // '<kind>:<id>' tombstoned by a delete line
-  const rowTokens = new Map(); // '<kind>:<id>' -> Map<token, occurrences>
-  const index = new Map(); // token -> Map<'<kind>:<id>', occurrences>
+  const state = { episode: new Map(), fact: new Map(), pattern: new Map(), playbook: new Map() };
+  const links = new Map();
+  const archivedEpisodes = new Map();
+  const deleted = new Set(); // '<kind>:<id>' tombstoned by a delete/archive line
   const seqs = new Map(); // id-prefix -> highest numeric suffix seen
   let lineCount = 0;
 
-  function ref(kind, id) { return `${kind}:${id}`; }
+  const tokens = createTokenIndex(indexFile, SCHEMA_VERSION);
+  const { ref, indexRow, unindexRow, persistIndex } = tokens;
 
   function rememberSeq(id) {
-    const m = /^(ep|fact|pat)-(\d+)$/.exec(String(id));
+    const m = /^(ep|fact|pat|pb|link)-(\d+)$/.exec(String(id));
     if (!m) return;
     const prev = seqs.get(m[1]) || 0;
     const n = Number(m[2]);
     if (n > prev) seqs.set(m[1], n);
-  }
-
-  function computeRowTokens(kind, row) {
-    const tokens = new Map();
-    for (const token of tokenize(searchTextFor(kind, row))) {
-      tokens.set(token, (tokens.get(token) || 0) + 1);
-    }
-    return tokens;
-  }
-
-  function indexRow(kind, row) {
-    const key = ref(kind, row.id);
-    const tokens = computeRowTokens(kind, row);
-    rowTokens.set(key, tokens);
-    for (const [token, occurrences] of tokens) {
-      if (!index.has(token)) index.set(token, new Map());
-      index.get(token).set(key, occurrences);
-    }
-  }
-
-  function unindexRow(kind, id) {
-    const key = ref(kind, id);
-    const tokens = rowTokens.get(key);
-    if (!tokens) return;
-    for (const token of tokens.keys()) {
-      const postings = index.get(token);
-      if (!postings) continue;
-      postings.delete(key);
-      if (postings.size === 0) index.delete(token);
-    }
-    rowTokens.delete(key);
   }
 
   function appendLine(obj) {
@@ -96,34 +71,13 @@ function openJsonlStore(dir, reason) {
     lineCount += 1;
   }
 
-  function persistIndex() {
-    const tokens = {};
-    for (const [token, postings] of index) {
-      tokens[token] = [...postings.entries()].map(([key, occurrences]) => {
-        const [kind, ...rest] = key.split(':');
-        return [kind, rest.join(':'), occurrences];
-      });
-    }
-    const payload = { schemaVersion: SCHEMA_VERSION, lineCount, tokens };
-    fs.writeFileSync(indexFile, JSON.stringify(payload), 'utf8');
-  }
-
-  function loadIndex() {
-    let saved = null;
-    try {
-      saved = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
-    } catch {
-      return false;
-    }
-    if (!saved || saved.lineCount !== lineCount || !saved.tokens) return false;
-    for (const [token, postings] of Object.entries(saved.tokens)) {
-      const map = new Map();
-      for (const [kind, id, occurrences] of postings) {
-        map.set(ref(kind, id), occurrences);
-      }
-      index.set(token, map);
-    }
-    return true;
+  function collectionOf(id) {
+    const s = String(id);
+    if (s.startsWith('ep-')) return 'episode';
+    if (s.startsWith('fact-')) return 'fact';
+    if (s.startsWith('pat-')) return 'pattern';
+    if (s.startsWith('pb-')) return 'playbook';
+    return null;
   }
 
   function load() {
@@ -139,35 +93,40 @@ function openJsonlStore(dir, reason) {
       try { obj = JSON.parse(line); } catch { continue; } // skip corrupt line, keep loading
       if (!obj || typeof obj !== 'object') continue;
       if (obj.__op === 'delete') {
-        state[obj.kind].delete(obj.id);
-        deleted.add(ref(obj.kind, obj.id));
-        unindexRow(obj.kind, obj.id);
+        const kind = collectionOf(obj.id);
+        if (kind) {
+          state[kind].delete(obj.id);
+          deleted.add(ref(kind, obj.id));
+          unindexRow(kind, obj.id);
+        }
         continue;
       }
-      const kind = obj.id.startsWith('ep-') ? 'episode' : obj.id.startsWith('fact-') ? 'fact' : 'pattern';
-      deleted.delete(ref(kind, obj.id));
-      state[kind].set(obj.id, obj);
-      rememberSeq(obj.id);
-    }
-    // rowTokens (the reverse map used by unindexRow) is always rebuilt from
-    // the rows themselves — the persisted index restores only the postings
-    // direction, and trusting a half-reconstructed reverse map would leave
-    // stale postings behind after deletes.
-    rowTokens.clear();
-    for (const [kind, rows] of Object.entries(state)) {
-      for (const row of rows.values()) rowTokens.set(ref(kind, row.id), computeRowTokens(kind, row));
-    }
-    if (!loadIndex()) {
-      index.clear();
-      for (const [kind, rows] of Object.entries(state)) {
-        for (const row of rows.values()) indexRow(kind, row);
+      if (obj.__op === 'archive') {
+        const row = state.episode.get(obj.id);
+        if (row) {
+          archivedEpisodes.set(obj.id, { ...row, archived_at: obj.at });
+          state.episode.delete(obj.id);
+          deleted.add(ref('episode', obj.id));
+          unindexRow('episode', obj.id);
+        }
+        continue;
+      }
+      if (obj.id.startsWith('link-')) {
+        links.set(obj.id, obj);
+        deleted.delete(ref('link', obj.id));
+      } else {
+        const kind = collectionOf(obj.id);
+        if (!kind) continue;
+        deleted.delete(ref(kind, obj.id));
+        state[kind].set(obj.id, obj);
+        rememberSeq(obj.id);
       }
     }
-    persistIndex();
+    tokens.rebuild(state, lineCount);
   }
 
   function nextId(kind) {
-    const prefix = kind === 'episode' ? 'ep' : kind === 'fact' ? 'fact' : 'pat';
+    const prefix = kind === 'episode' ? 'ep' : kind === 'fact' ? 'fact' : kind === 'pattern' ? 'pat' : kind === 'playbook' ? 'pb' : 'link';
     const n = (seqs.get(prefix) || 0) + 1;
     seqs.set(prefix, n);
     return `${prefix}-${n}`;
@@ -179,7 +138,7 @@ function openJsonlStore(dir, reason) {
     unindexRow(kind, row.id);
     indexRow(kind, row);
     appendLine(row);
-    persistIndex();
+    persistIndex(lineCount);
     return row;
   }
 
@@ -194,7 +153,7 @@ function openJsonlStore(dir, reason) {
 
     init() { /* state loaded at open */ },
 
-    close() { persistIndex(); },
+    close() { persistIndex(lineCount); },
 
     insertEpisode(ep) {
       validateEpisode(ep);
@@ -209,21 +168,45 @@ function openJsonlStore(dir, reason) {
         outcome: ep.outcome || null,
         digest: ep.digest || '',
         source: ep.source || 'manual',
+        notes: ep.notes || '',
       };
-      return upsert('episode', row);
+      return rowToEpisode(upsert('episode', row));
     },
 
     getEpisode(id) {
-      return state.episode.get(String(id)) || null;
+      return rowToEpisode(state.episode.get(String(id)));
     },
 
     findEpisodes({ project, goal } = {}) {
       if (typeof project !== 'string' || typeof goal !== 'string') return [];
       const out = [];
       for (const row of state.episode.values()) {
-        if (row.project === project && row.goal === goal) out.push(row);
+        if (row.project === project && row.goal === goal) out.push(rowToEpisode(row));
       }
       return out;
+    },
+
+    appendEpisodeNote(id, text, at) {
+      const existing = state.episode.get(String(id));
+      if (!existing) return null;
+      const next = { ...existing, notes: `${existing.notes || ''}[${at}] ${text}\n` };
+      return rowToEpisode(upsert('episode', next));
+    },
+
+    archiveEpisode(id, at) {
+      const existing = state.episode.get(String(id));
+      if (!existing) return null;
+      archivedEpisodes.set(String(id), { ...existing, archived_at: at || new Date().toISOString() });
+      state.episode.delete(String(id));
+      deleted.add(ref('episode', String(id)));
+      unindexRow('episode', String(id));
+      appendLine({ __op: 'archive', id: String(id), at: at || new Date().toISOString() });
+      persistIndex(lineCount);
+      return rowToEpisode(existing);
+    },
+
+    listArchivedEpisodes() {
+      return [...archivedEpisodes.values()].map(rowToEpisode).sort((a, b) => a.started_at.localeCompare(b.started_at));
     },
 
     deleteEpisode(id) {
@@ -233,7 +216,7 @@ function openJsonlStore(dir, reason) {
       deleted.add(ref('episode', String(id)));
       unindexRow('episode', String(id));
       appendLine({ __op: 'delete', kind: 'episode', id: String(id) });
-      persistIndex();
+      persistIndex(lineCount);
       return existing;
     },
 
@@ -250,6 +233,8 @@ function openJsonlStore(dir, reason) {
         last_confirmed_at: f.last_confirmed_at || f.created_at,
         source_episode_id: f.source_episode_id || null,
         supersedes_id: f.supersedes_id || null,
+        valid_from: f.valid_from || f.created_at,
+        valid_to: f.valid_to !== undefined ? f.valid_to : null,
         forgotten: f.forgotten ? 1 : 0,
       };
       upsert('fact', row);
@@ -257,9 +242,7 @@ function openJsonlStore(dir, reason) {
     },
 
     getFact(id) {
-      const row = state.fact.get(String(id));
-      if (!row) return null;
-      return { ...row, forgotten: row.forgotten === 1 };
+      return rowToFact(state.fact.get(String(id)));
     },
 
     findFacts({ subject, project } = {}) {
@@ -269,7 +252,7 @@ function openJsonlStore(dir, reason) {
       for (const row of state.fact.values()) {
         if (row.subject.trim().toLowerCase() !== wanted) continue;
         if ((row.project ?? null) !== (project === undefined ? null : project)) continue;
-        out.push({ ...row, forgotten: row.forgotten === 1 });
+        out.push(rowToFact(row));
       }
       return out;
     },
@@ -279,17 +262,18 @@ function openJsonlStore(dir, reason) {
       if (!existing) return null;
       const next = { ...existing, ...patch, id: existing.id };
       next.forgotten = next.forgotten ? 1 : 0;
+      next.valid_from = next.valid_from || next.created_at;
       upsert('fact', next);
       return store.getFact(id);
     },
 
     getPattern(id) {
-      return state.pattern.get(String(id)) || null;
+      return rowToPattern(state.pattern.get(String(id)));
     },
 
     getPatternByFingerprint(fingerprint) {
       for (const row of state.pattern.values()) {
-        if (row.fingerprint === fingerprint) return row;
+        if (row.fingerprint === fingerprint) return rowToPattern(row);
       }
       return null;
     },
@@ -306,15 +290,16 @@ function openJsonlStore(dir, reason) {
         fail_count: Math.max(0, Math.trunc(Number(p.fail_count) || 0)),
         last_seen_at: p.last_seen_at,
         confidence: p.confidence === undefined ? 0.5 : Number(p.confidence),
+        verify_command: p.verify_command !== undefined ? p.verify_command : null,
       };
-      return upsert('pattern', row);
+      return rowToPattern(upsert('pattern', row));
     },
 
     updatePattern(id, patch = {}) {
       const existing = store.getPattern(id);
       if (!existing) return null;
       const next = { ...existing, ...patch, id: existing.id, fingerprint: existing.fingerprint };
-      return upsert('pattern', next);
+      return rowToPattern(upsert('pattern', next));
     },
 
     deletePattern(id) {
@@ -324,19 +309,19 @@ function openJsonlStore(dir, reason) {
       deleted.add(ref('pattern', String(id)));
       unindexRow('pattern', String(id));
       appendLine({ __op: 'delete', kind: 'pattern', id: String(id) });
-      persistIndex();
+      persistIndex(lineCount);
       return existing;
     },
 
-    searchTokens({ tokens = [], project, kinds, cap = 50 } = {}) {
-      const clean = (tokens || []).filter((t) => typeof t === 'string' && t.length > 0);
+    searchTokens({ tokens: queryTokens = [], project, kinds, cap = 50 } = {}) {
+      const clean = (queryTokens || []).filter((t) => typeof t === 'string' && t.length > 0);
       if (clean.length === 0) return [];
       const kindSet = Array.isArray(kinds) && kinds.length > 0 ? new Set(kinds) : null;
 
       const coverage = new Map(); // ref -> matched distinct tokens
       const occurrences = new Map(); // ref -> total matched occurrences
       for (const token of clean) {
-        const postings = index.get(token);
+        const postings = tokens.index.get(token);
         if (!postings) continue;
         for (const [key, count] of postings) {
           coverage.set(key, (coverage.get(key) || 0) + 1);
@@ -362,6 +347,119 @@ function openJsonlStore(dir, reason) {
       return scored.slice(0, Math.max(cap, 1)).map(({ kind, id, score }) => ({ kind, id, score }));
     },
 
+    allSearchTexts() {
+      const out = [];
+      for (const [kind, rows] of Object.entries(state)) {
+        for (const row of rows.values()) {
+          out.push({
+            kind, id: row.id, project: row.project,
+            forgotten: kind === 'fact' ? row.forgotten === 1 : false,
+            text: searchTextFor(kind, row),
+          });
+        }
+      }
+      return out;
+    },
+
+    insertLink(l) {
+      validateLink(l);
+      const row = {
+        id: l.id || nextId('link'),
+        from_kind: l.from_kind, from_id: l.from_id,
+        to_kind: l.to_kind, to_id: l.to_id,
+        kind: l.kind || 'co-occurs',
+        strength: l.strength === undefined ? 0.5 : Number(l.strength),
+        created_at: l.created_at,
+      };
+      links.set(row.id, row);
+      deleted.delete(ref('link', row.id));
+      appendLine(row);
+      persistIndex(lineCount);
+      return rowToLink(row);
+    },
+
+    getLink(fromId, toId, kind) {
+      const wanted = kind || 'co-occurs';
+      for (const row of links.values()) {
+        if (row.from_id === String(fromId) && row.to_id === String(toId) && row.kind === wanted) {
+          return rowToLink(row);
+        }
+      }
+      return null;
+    },
+
+    getLinksFor(id, { minStrength = 0 } = {}) {
+      const out = [];
+      for (const row of links.values()) {
+        if (row.from_id !== String(id) && row.to_id !== String(id)) continue;
+        if (row.strength < (Number(minStrength) || 0)) continue;
+        out.push(rowToLink(row));
+      }
+      out.sort((a, b) => (b.strength - a.strength) || a.id.localeCompare(b.id));
+      return out;
+    },
+
+    updateLink(id, patch = {}) {
+      const row = links.get(String(id));
+      if (!row) return null;
+      const strength = patch.strength === undefined ? row.strength : Number(patch.strength);
+      if (!Number.isFinite(strength)) return null;
+      const next = { ...row, strength };
+      links.set(next.id, next);
+      appendLine(next);
+      persistIndex(lineCount);
+      return rowToLink(next);
+    },
+
+    insertPlaybook(p) {
+      validatePlaybook(p);
+      const row = {
+        id: p.id || nextId('playbook'),
+        name: p.name,
+        project: p.project === undefined ? null : p.project,
+        preconditions: p.preconditions || '',
+        steps: p.steps,
+        verify_command: p.verify_command !== undefined ? p.verify_command : null,
+        success_count: Math.max(0, Math.trunc(Number(p.success_count) || 0)),
+        fail_count: Math.max(0, Math.trunc(Number(p.fail_count) || 0)),
+        last_applied_at: p.last_applied_at !== undefined ? p.last_applied_at : null,
+        status: p.status || 'candidate',
+        created_from_pattern_id: p.created_from_pattern_id || null,
+        created_at: p.created_at,
+      };
+      return rowToPlaybook(upsert('playbook', row));
+    },
+
+    getPlaybook(id) {
+      return rowToPlaybook(state.playbook.get(String(id)));
+    },
+
+    getPlaybookByPattern(patternId) {
+      for (const row of state.playbook.values()) {
+        if (row.created_from_pattern_id === String(patternId)) return rowToPlaybook(row);
+      }
+      return null;
+    },
+
+    updatePlaybook(id, patch = {}) {
+      const existing = store.getPlaybook(id);
+      if (!existing) return null;
+      const next = { ...existing, ...patch, id: existing.id };
+      return rowToPlaybook(upsert('playbook', next));
+    },
+
+    listPlaybooks({ project, status } = {}) {
+      const out = [];
+      for (const row of state.playbook.values()) {
+        const p = rowToPlaybook(row);
+        if (project !== undefined && p.project !== project) continue;
+        if (status !== undefined && p.status !== status) continue;
+        out.push(p);
+      }
+      out.sort((a, b) => a.id.localeCompare(b.id));
+      return out;
+    },
+
     counts() {
       let forgotten = 0;
       const superseding = new Set();
@@ -371,10 +469,13 @@ function openJsonlStore(dir, reason) {
       }
       return {
         episodes: state.episode.size,
+        archivedEpisodes: archivedEpisodes.size,
         facts: state.fact.size,
         forgottenFacts: forgotten,
         supersededFacts: superseding.size,
         patterns: state.pattern.size,
+        links: links.size,
+        playbooks: state.playbook.size,
       };
     },
 

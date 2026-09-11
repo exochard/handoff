@@ -5,11 +5,12 @@
  * Write paths for the memory core: record episode / fact / pattern, confirm,
  * forget, supersede. Policy lives here; the backends stay mechanical.
  *
- * Supersession: recording a fact whose normalized subject + project matches
- * a live (non-forgotten, non-superseded) existing fact marks the old row
- * superseded by chaining — the new row's supersedes_id points at the old
- * row's id. Rows are never silently overwritten; recall excludes superseded
- * rows, and the chain stays inspectable via getFact().
+ * Bi-temporal facts: every fact carries valid_from (default: created_at —
+ * true from when recorded unless told otherwise) and valid_to (null = still
+ * true). Supersession wires BOTH chain directions: the new row's
+ * supersedes_id points at the old row, and the old row's valid_to closes at
+ * the new row's valid_from. "What is true now" is just an as-of query at
+ * the current time.
  *
  * Forget: facts are tombstoned (forgotten=1) so recall can still say "you
  * asked to forget this"; episodes and patterns are really deleted. Forgetting
@@ -17,7 +18,9 @@
  *
  * Patterns are upserted by fingerprint: a repeat observation tallies
  * success/fail counts and recomputes confidence as success/(success+fail),
- * the mechanical choice documented in the README.
+ * the mechanical choice documented in the README. A pattern may carry a
+ * verify_command, which the playbook layer (playbooks.js) picks up for
+ * promotion.
  */
 
 function isoNow(now) {
@@ -60,21 +63,30 @@ function recordEpisode(store, fields = {}) {
     outcome: fields.outcome || null,
     digest: fields.digest || '',
     source: fields.source || 'manual',
+    notes: fields.notes || '',
   });
 }
 
 /**
  * Record a fact. When a live fact with the same normalized subject +
- * project exists, the new row supersedes it (supersedes_id chain) — the old
- * content is never overwritten in place. Returns { fact, superseded }.
+ * project exists, the new row supersedes it — the new row's supersedes_id
+ * points at the old row AND the old row's valid_to closes at the new row's
+ * valid_from (the moment the replacement became true). The old content is
+ * never overwritten in place. Returns { fact, superseded }.
  */
 function recordFact(store, fields = {}) {
   const at = isoNow(fields.now);
   const subject = normalizeSubject(fields.subject);
   const project = fields.project === undefined ? null : fields.project;
+  const validFrom = fields.valid_from !== undefined ? isoNow(fields.valid_from) : at;
 
   const live = liveFactsFor(store, subject, project);
   const superseded = live.length > 0 ? live[0] : null;
+  if (superseded) {
+    // Close the old fact's validity at the moment the replacement takes
+    // over; its content and chain stay inspectable forever.
+    store.updateFact(superseded.id, { valid_to: validFrom });
+  }
 
   const fact = store.insertFact({
     project,
@@ -86,6 +98,8 @@ function recordFact(store, fields = {}) {
     last_confirmed_at: at,
     source_episode_id: fields.source_episode_id || null,
     supersedes_id: superseded ? superseded.id : null,
+    valid_from: validFrom,
+    valid_to: fields.valid_to !== undefined ? (fields.valid_to === null ? null : isoNow(fields.valid_to)) : null,
   });
   return { fact, superseded };
 }
@@ -119,6 +133,7 @@ function recordPattern(store, fields = {}) {
       fail_count: fail,
       last_seen_at: at,
       confidence: patternConfidence(success, fail),
+      verify_command: fields.verify_command !== undefined ? fields.verify_command : null,
     });
   }
 
@@ -132,6 +147,7 @@ function recordPattern(store, fields = {}) {
     last_seen_at: at,
     confidence: patternConfidence(success, fail),
     project: fields.project === undefined ? existing.project : fields.project,
+    verify_command: fields.verify_command !== undefined ? fields.verify_command : existing.verify_command,
   });
 }
 

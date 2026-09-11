@@ -27,29 +27,48 @@
  *
  *   init()                              create schema / load state
  *   close()
- *   insertEpisode(ep)                   -> row (validated)
+ *   insertEpisode(ep)                   -> row (validated; ep.notes rides along)
  *   getEpisode(id) / deleteEpisode(id)  -> row | null  (real DELETE)
  *   findEpisodes({project, goal})       -> rows matching exactly (the
  *                                          migrator's idempotency lookup)
- *   insertFact(f)                       -> row (validated; no supersession
- *                                          here — that policy lives in
- *                                          capture.js)
- *   getFact(id)                         -> row | null (includes forgotten
- *                                          and superseded rows)
+ *   appendEpisodeNote(id, text, at)     -> row | null (timestamped append)
+ *   archiveEpisode(id, at)              -> moves to the archive (NOT a
+ *                                          delete); listArchivedEpisodes()
+ *   insertFact(f)                       -> row; facts are bi-temporal:
+ *                                          valid_from (default created_at)
+ *                                          and valid_to (null = still true;
+ *                                          supersession sets it)
+ *   getFact(id)                         -> row | null (includes forgotten,
+ *                                          superseded, and no-longer-valid rows)
  *   findFacts({subject, project})       -> rows matching subject
  *                                          (case-insensitive) + project
  *                                          (exact; null = global only)
- *   updateFact(id, patch)               -> row | null (confirm/forget paths)
- *   getPattern(id) / deletePattern(id)  -> row | null  (real DELETE)
- *   getPatternByFingerprint(fp)         -> row | null
- *   insertPattern(p) / updatePattern(id, patch) -> row | null
+ *   updateFact(id, patch)               -> row | null (confirm/forget/
+ *                                          supersede-time paths; patch may
+ *                                          set valid_to)
+ *   insertPattern(p) / updatePattern(id, patch) -> row | null (p may carry
+ *                                          a verify_command for playbook
+ *                                          promotion)
+ *   getPattern(id) / getPatternByFingerprint(fp) / deletePattern(id)
+ *   insertLink(l) / getLink(from,to,kind) / getLinksFor(id, {minStrength})
+ *                                       associative edges between any two
+ *                                          memory ids, kind in
+ *                                          same-entity|same-file|co-occurs|
+ *                                          curated, strength in [0,1]
+ *   updateLink(id, {strength})
+ *   insertPlaybook(p) / getPlaybook(id) / getPlaybookByPattern(patternId)
+ *   updatePlaybook(id, patch) / listPlaybooks({project?, status?})
  *   searchTokens({tokens, project, kinds, cap})
  *                                       -> [{kind, id, score}] ranked text
  *                                          matches (score in (0,1]; includes
  *                                          forgotten + superseded rows —
  *                                          recall.js partitions them)
- *   counts()                            -> per-table tallies incl. forgotten
- *                                          and superseded fact counts
+ *   allSearchTexts()                    -> [{kind, id, project, forgotten,
+ *                                          text}] corpus scan for link
+ *                                          seeding (personal-scale O(N))
+ *   counts()                            -> per-table tallies incl. forgotten,
+ *                                          superseded, links, playbooks,
+ *                                          archived episodes
  *   schemaVersion()                     -> number
  *   meta: { backend, dir, reason }      backend name, dir, why it was chosen
  */

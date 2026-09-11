@@ -29,9 +29,10 @@ function runStoreContractSuite(label, backend, test) {
   test(`${label}: init creates a usable store and reports its backend`, () => {
     const store = makeStore();
     assert.strictEqual(store.backend, label);
-    assert.strictEqual(store.schemaVersion(), 1);
+    assert.strictEqual(store.schemaVersion(), 2);
     assert.deepStrictEqual(store.counts(), {
-      episodes: 0, facts: 0, forgottenFacts: 0, supersededFacts: 0, patterns: 0,
+      episodes: 0, archivedEpisodes: 0, facts: 0, forgottenFacts: 0, supersededFacts: 0,
+      patterns: 0, links: 0, playbooks: 0,
     });
     store.close();
   });
@@ -210,6 +211,124 @@ function runStoreContractSuite(label, backend, test) {
     const after = second.insertFact({ subject: 'Reopen probe 2', content: 'after reopen', created_at: T0 });
     assert.notStrictEqual(after.id, fact.id);
     second.close();
+  });
+
+  test(`${label}: facts are bi-temporal: valid_from defaults to created_at, valid_to closes`, () => {
+    const store = makeStore();
+    const fact = store.insertFact({ subject: 'Temporal', content: 'bounds', created_at: T0 });
+    assert.strictEqual(fact.valid_from, T0);
+    assert.strictEqual(fact.valid_to, null);
+    const closed = store.updateFact(fact.id, { valid_to: '2026-09-05T00:00:00Z' });
+    assert.strictEqual(closed.valid_to, '2026-09-05T00:00:00Z');
+    const explicit = store.insertFact({
+      subject: 'Temporal 2', content: 'explicit bounds', created_at: T0,
+      valid_from: '2026-08-01T00:00:00Z',
+    });
+    assert.strictEqual(explicit.valid_from, '2026-08-01T00:00:00Z');
+    store.close();
+  });
+
+  test(`${label}: episodes carry notes; appendEpisodeNote accumulates timestamped lines`, () => {
+    const store = makeStore();
+    const ep = store.insertEpisode({ project: 'demo', started_at: T0, goal: 'g', source: 'manual' });
+    assert.strictEqual(ep.notes, '');
+    const noted = store.appendEpisodeNote(ep.id, 'first note', T0);
+    assert.ok(noted.notes.includes(`[${T0}] first note`));
+    const twice = store.appendEpisodeNote(ep.id, 'second note', T0);
+    assert.ok(twice.notes.includes('first note'));
+    assert.ok(twice.notes.includes('second note'));
+    assert.strictEqual(store.appendEpisodeNote('ep-999', 'x', T0), null);
+    store.close();
+  });
+
+  test(`${label}: archiveEpisode moves out of live set; listArchivedEpisodes shows it`, () => {
+    const store = makeStore();
+    const ep = store.insertEpisode({ project: 'demo', started_at: T0, goal: 'archive me', source: 'manual' });
+    const archived = store.archiveEpisode(ep.id, T0);
+    assert.strictEqual(archived.id, ep.id);
+    assert.strictEqual(store.getEpisode(ep.id), null);
+    assert.strictEqual(store.counts().episodes, 0);
+    assert.strictEqual(store.counts().archivedEpisodes, 1);
+    const listed = store.listArchivedEpisodes();
+    assert.strictEqual(listed.length, 1);
+    assert.strictEqual(listed[0].id, ep.id);
+    assert.strictEqual(store.archiveEpisode('ep-999', T0), null);
+    store.close();
+  });
+
+  test(`${label}: links round-trip with kind validation and bidirectional lookup`, () => {
+    const store = makeStore();
+    const a = store.insertFact({ subject: 'Link A', content: 'alpha', created_at: T0 });
+    const b = store.insertFact({ subject: 'Link B', content: 'beta', created_at: T0 });
+    const link = store.insertLink({
+      from_kind: 'fact', from_id: a.id, to_kind: 'fact', to_id: b.id,
+      kind: 'curated', strength: 0.9, created_at: T0,
+    });
+    assert.ok(link.id.startsWith('link-'));
+    assert.strictEqual(store.getLink(a.id, b.id, 'curated').id, link.id);
+    // traversal is symmetric: b sees the link back to a
+    const forB = store.getLinksFor(b.id);
+    assert.strictEqual(forB.length, 1);
+    assert.strictEqual(forB[0].id, link.id);
+    assert.strictEqual(store.getLinksFor(a.id, { minStrength: 0.95 }).length, 0);
+    assert.throws(
+      () => store.insertLink({ from_kind: 'fact', from_id: a.id, to_kind: 'fact', to_id: b.id, kind: 'bogus', created_at: T0 }),
+      /kind/
+    );
+    assert.throws(
+      () => store.insertLink({ from_kind: 'fact', from_id: a.id, to_kind: 'fact', to_id: a.id, kind: 'curated', created_at: T0 }),
+      /differ/
+    );
+    store.close();
+  });
+
+  test(`${label}: updateLink adjusts strength`, () => {
+    const store = makeStore();
+    const a = store.insertFact({ subject: 'S', content: 'c', created_at: T0 });
+    const b = store.insertFact({ subject: 'S2', content: 'c2', created_at: T0 });
+    const link = store.insertLink({
+      from_kind: 'fact', from_id: a.id, to_kind: 'fact', to_id: b.id, kind: 'co-occurs', created_at: T0,
+    });
+    const updated = store.updateLink(link.id, { strength: 0.7 });
+    assert.strictEqual(updated.strength, 0.7);
+    assert.strictEqual(store.updateLink('link-999', { strength: 0.1 }), null);
+    store.close();
+  });
+
+  test(`${label}: playbooks round-trip with status filters and pattern lookup`, () => {
+    const store = makeStore();
+    const pat = store.insertPattern({
+      fingerprint: 'fp-pb', kind: 'worked', content: 'run the checks',
+      success_count: 3, fail_count: 0, last_seen_at: T0, confidence: 1,
+      verify_command: 'test -f package.json',
+    });
+    assert.strictEqual(pat.verify_command, 'test -f package.json');
+    const pb = store.insertPlaybook({
+      name: 'Run the checks', project: 'demo', steps: 'run the checks',
+      verify_command: 'test -f package.json', status: 'candidate',
+      created_from_pattern_id: pat.id, created_at: T0,
+    });
+    assert.ok(pb.id.startsWith('pb-'));
+    assert.strictEqual(store.getPlaybook(pb.id).name, 'Run the checks');
+    assert.strictEqual(store.getPlaybookByPattern(pat.id).id, pb.id);
+    const promoted = store.updatePlaybook(pb.id, { status: 'verified', success_count: 1, last_applied_at: T0 });
+    assert.strictEqual(promoted.status, 'verified');
+    assert.deepStrictEqual(store.listPlaybooks({ status: 'verified' }).map((p) => p.id), [pb.id]);
+    assert.deepStrictEqual(store.listPlaybooks({ project: 'other' }), []);
+    assert.throws(() => store.insertPlaybook({ name: 'x', steps: 'y', status: 'bogus', created_at: T0 }), /status/);
+    store.close();
+  });
+
+  test(`${label}: allSearchTexts returns the full corpus for link seeding`, () => {
+    const store = makeStore();
+    store.insertFact({ subject: 'Corpus', content: 'alpha beta', created_at: T0 });
+    store.insertEpisode({ project: 'demo', started_at: T0, goal: 'corpus episode', source: 'manual' });
+    const texts = store.allSearchTexts();
+    assert.strictEqual(texts.length, 2);
+    assert.ok(texts.every((t) => typeof t.text === 'string' && t.text.length > 0));
+    const factText = texts.find((t) => t.kind === 'fact');
+    assert.strictEqual(factText.forgotten, false);
+    store.close();
   });
 }
 
