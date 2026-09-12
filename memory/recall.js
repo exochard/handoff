@@ -172,11 +172,22 @@ function recall(store, { query, project = null, limit = 8, now = new Date(), as_
   // links (strength-decayed, depth/fan-out capped) and merge neighbors into
   // the ranking flagged viaAssociation. Associations never create
   // tombstones and never resurrect demoted playbooks.
+  //
+  // Two scope rules keep proximity from drowning relevance (both observed
+  // on real data 2026-09-12, where two hub episodes from one project
+  // outranked topical matches in every other project's recall):
+  //   - Project scoping: when the query is project-scoped, association
+  //     neighbors from OTHER projects are skipped — the same project +
+  //     global rule direct search applies.
+  //   - Two-tier ranking: direct hits always sort above associations
+  //     (scores untouched — the strength values stay the pinned contract),
+  //     because a link is evidence of proximity, never of relevance.
   if (expand && results.length > 0) {
     const associations = links.traverse(store, results.map((r) => r.id), { maxDepth, maxFanout, minStrength });
     for (const info of associations.values()) {
       const row = fetchRow(store, info.kind, info.id);
       if (!row) continue;
+      if (project && row.project !== null && row.project !== project) continue;
       if (info.kind === 'fact') {
         if (row.forgotten || !isValidAt(row, asOfMs)) continue;
         if ((as_of === null || row.valid_to === null) && isSuperseded(store, row)) continue;
@@ -189,7 +200,11 @@ function recall(store, { query, project = null, limit = 8, now = new Date(), as_
     }
   }
 
-  results.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  results.sort((a, b) => {
+    const tier = (a.viaAssociation ? 1 : 0) - (b.viaAssociation ? 1 : 0);
+    if (tier !== 0) return tier;
+    return b.score - a.score || a.id.localeCompare(b.id);
+  });
   tombstones.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 
   return {

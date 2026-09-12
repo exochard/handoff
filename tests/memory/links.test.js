@@ -235,6 +235,43 @@ for (const backend of ['sqlite', 'jsonl']) {
     store.close();
   });
 
+  test(`${backend}: direct hits always rank above association neighbors`, () => {
+    const store = makeStore();
+    // A weak direct match (one rare token in common with the query) must
+    // still outrank a strong same-file association neighbor — a link is
+    // proximity, never relevance (observed live 2026-09-12: hub episodes
+    // outranked topical matches in unrelated queries). The direct hit is
+    // the traversal seed, so the neighbor must be reachable FROM it.
+    const direct = capture.recordFact(store, { subject: 'Direct relevance', content: 'zeppelindirect hooks/scripts/session-start.js', now: T0 }).fact;
+    const neighbor = capture.recordFact(store, { subject: 'Proximity neighbor', content: 'also hooks/scripts/session-start.js nothingelse', now: T0 }).fact;
+    links.seedFor(store, { kind: 'fact', row: neighbor }, T0);
+    const out = recall(store, { query: 'zeppelindirect', now: T0, limit: 10 });
+    const ids = out.results.map((r) => r.id);
+    assert.ok(ids.includes(direct.id) && ids.includes(neighbor.id),
+      'both the direct hit and its association neighbor are present');
+    assert.ok(ids.indexOf(direct.id) < ids.indexOf(neighbor.id),
+      'the direct hit ranks above the association regardless of link strength');
+    assert.strictEqual(out.results[ids.indexOf(neighbor.id)].viaAssociation, true);
+    store.close();
+  });
+
+  test(`${backend}: project-scoped recall excludes other-project association neighbors`, () => {
+    const store = makeStore();
+    // Project A's rows link to a project-B row. Scoped recall for A must
+    // not pull B's row in through association expansion — the same
+    // project + global rule direct search applies (live fix 2026-09-12).
+    const a1 = capture.recordFact(store, { subject: 'A one', content: 'quixotic zeppelina', project: 'proj-a', now: T0 }).fact;
+    const b1 = capture.recordFact(store, { subject: 'B one', content: 'quixotic zeppelinb sharedfile.js', project: 'proj-b', now: T0 }).fact;
+    const a2 = capture.recordFact(store, { subject: 'A two', content: 'also quixotic sharedfile.js', project: 'proj-a', now: T0 }).fact;
+    links.seedFor(store, { kind: 'fact', row: a2 }, T0);
+    links.seedFor(store, { kind: 'fact', row: b1 }, T0);
+    const out = recall(store, { query: 'zeppelina', project: 'proj-a', now: T0, limit: 20 });
+    const ids = out.results.map((r) => r.id);
+    assert.ok(ids.includes(a1.id), 'the scoped direct hit is present');
+    assert.ok(!ids.includes(b1.id), 'other-project rows must not leak in via association');
+    store.close();
+  });
+
   test(`${backend}: associations never resurrect forgotten facts or demoted playbooks`, () => {
     const store = makeStore();
     const a = capture.recordFact(store, { subject: 'Anchor two', content: 'zeppelinanchor2 unique', now: T0 }).fact;

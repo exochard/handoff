@@ -2,6 +2,23 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.0.2 — 2026-09-12
+
+### Fixed
+
+- **Recall ranking: relevance drowns in proximity.** On first contact with
+  the real (imported) store, two hub episodes from one project outranked
+  topical matches in every unrelated query. Two causes, both fixed in
+  `memory/recall.js` with regression tests (tests/memory/links.test.js):
+  associations merged into the same score-sorted list as direct hits, so a
+  strong same-file link (proximity) beat weak-but-on-topic token matches
+  (relevance) — recall now sorts two-tier, direct hits always above
+  associations, with the pinned strength scores untouched; and association
+  expansion ignored the query's project scope, pulling neighbors from any
+  project into a scoped recall — expansion now applies the same
+  project-or-global rule as direct search. The design doc always said
+  "links are proximity, not relevance"; the ranking now agrees.
+
 ## handoff 3.0.1 — 2026-09-12
 
 ### Fixed
