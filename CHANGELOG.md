@@ -2,6 +2,19 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.0.1 — 2026-09-12
+
+### Fixed
+
+- **hooks.json schema drift.** The manifest carried a `$schema` key plus
+  per-entry `id` and `description` fields. Claude Code v2.1.268+ parses the
+  file but warns `unknown keys ... ignored` for every one of them (observed
+  live at plugin load). Stripped to the keys the hook loader actually
+  accepts (`matcher`/`hooks`, and `type`/`command`/`timeout` per hook).
+  `tests/lib/manifest-contract.test.js` gains a regression guard pinning
+  exactly that key set, so the drift class is caught mechanically instead
+  of surfacing as loader noise in a live session.
+
 ## handoff 3.0.0 — 2026-09-11
 
 The memory-expander release. handoff stops being only a continuity file and

@@ -48,7 +48,7 @@ function collectHookCommands(hooksJson) {
   for (const eventName of Object.keys(events)) {
     for (const matcher of events[eventName]) {
       for (const hook of matcher.hooks || []) {
-        commands.push({ eventName, id: matcher.id, command: hook.command });
+        commands.push({ eventName, command: hook.command });
       }
     }
   }
@@ -67,8 +67,31 @@ test('hooks.json registers at least one hook', () => {
   assert.ok(hookCommands.length > 0, 'expected at least one hook to be registered');
 });
 
-for (const { eventName, id, command } of hookCommands) {
-  test(`${eventName} hook "${id}": referenced script file exists on disk`, () => {
+// Regression guard (2026-09-12): hooks.json carried $schema plus per-entry
+// "id"/"description" keys — Claude Code v2.1.268+ parses the file but warns
+// "unknown keys ... ignored" for every one of them. The manifest must use
+// only the keys the hook loader actually accepts.
+test('hooks.json uses only loader-recognized keys', () => {
+  assert.deepStrictEqual(Object.keys(hooksJson).sort(), ['hooks']);
+  for (const [eventName, entries] of Object.entries(hooksJson.hooks)) {
+    assert.ok(Array.isArray(entries), `${eventName} must map to an array`);
+    for (const entry of entries) {
+      for (const key of Object.keys(entry)) {
+        assert.ok(['matcher', 'hooks'].includes(key),
+          `${eventName} entry has unrecognized key "${key}" (loader warns and ignores it)`);
+      }
+      for (const hook of entry.hooks || []) {
+        for (const key of Object.keys(hook)) {
+          assert.ok(['type', 'command', 'timeout'].includes(key),
+            `${eventName} hook has unrecognized key "${key}" (loader warns and ignores it)`);
+        }
+      }
+    }
+  }
+});
+
+for (const { eventName, command } of hookCommands) {
+  test(`${eventName} hook: referenced script file exists on disk`, () => {
     const scriptPath = extractScriptPath(command);
     assert.ok(scriptPath, `could not extract a script path from command: ${command}`);
     const resolved = path.join(ROOT, scriptPath);

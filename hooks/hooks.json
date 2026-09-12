@@ -1,5 +1,4 @@
 {
-  "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "hooks": {
     "SessionStart": [
       {
@@ -9,9 +8,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/session-start.js\""
           }
-        ],
-        "description": "Auto-load HANDOFF.md into context at the start of a new session",
-        "id": "handoff:session-start"
+        ]
       }
     ],
     "PreCompact": [
@@ -22,9 +19,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/pre-compact-checkpoint.js\""
           }
-        ],
-        "description": "Write a mechanical git-state checkpoint before context compaction discards detail",
-        "id": "handoff:pre-compact-checkpoint"
+        ]
       }
     ],
     "PostCompact": [
@@ -35,9 +30,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/post-compact-checkpoint.js\""
           }
-        ],
-        "description": "Write a mechanical git-state checkpoint after compaction completes, so a checkpoint newer than the auto-summary always survives",
-        "id": "handoff:post-compact-checkpoint"
+        ]
       }
     ],
     "SessionEnd": [
@@ -48,9 +41,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/session-end-checkpoint.js\""
           }
-        ],
-        "description": "Write a mechanical git-state checkpoint when the session ends",
-        "id": "handoff:session-end-checkpoint"
+        ]
       }
     ]
   }
