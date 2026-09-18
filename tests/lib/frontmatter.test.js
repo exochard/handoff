@@ -143,5 +143,27 @@ test('an immediately-closed block (--- directly followed by --- on the next line
   assert.strictEqual(body, raw);
 });
 
+test('folded and literal block scalars are read as their text, not their marker', () => {
+  const raw = [
+    '---',
+    'schema_version: 1',
+    'goal: >-',
+    '  Voice landed and deployed; lanes 9 to 12 landed 80 commits,',
+    '  verified by the whole suite.',
+    'next_step: |',
+    '  Owner: read the bench.',
+    '  Agent: run the container walk.',
+    'blockers_count: 2',
+    '---',
+    '# HANDOFF',
+    '',
+  ].join('\n');
+  const { ok, data } = parseFrontmatter(raw);
+  assert.strictEqual(ok, true);
+  assert.strictEqual(data.goal, 'Voice landed and deployed; lanes 9 to 12 landed 80 commits, verified by the whole suite.');
+  assert.strictEqual(data.next_step, 'Owner: read the bench.\nAgent: run the container walk.');
+  assert.strictEqual(data.blockers_count, 2);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

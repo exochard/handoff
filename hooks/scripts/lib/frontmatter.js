@@ -58,14 +58,29 @@ function parseFrontmatter(raw) {
   const body = raw.slice(bodyStart);
 
   const data = {};
-  for (const rawLine of block.split('\n')) {
-    const line = rawLine.replace(/\r$/, '');
+  const lines = block.split('\n').map((l) => l.replace(/\r$/, ''));
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (line.trim().length === 0) continue;
+    // A continuation line belongs to the block scalar handled below.
+    if (/^\s/.test(line)) continue;
     const sepIndex = line.indexOf(':');
     if (sepIndex === -1) continue;
     const key = line.slice(0, sepIndex).trim();
     if (key.length === 0) continue;
     let value = line.slice(sepIndex + 1).trim();
+    // YAML block scalars (>-, >, |, |-): writers that wrap a long goal or
+    // next_step this way used to be read as the literal marker, so episodes
+    // were captured with the goal ">-". The indented lines that follow are
+    // the value: folded into one line for ">" forms, newline-joined for "|".
+    if (/^[>|][+-]?$/.test(value)) {
+      const parts = [];
+      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || lines[i + 1].trim() === '')) {
+        i += 1;
+        parts.push(lines[i].trim());
+      }
+      value = value.startsWith('>') ? parts.filter(Boolean).join(' ') : parts.join('\n').trim();
+    }
     value = stripQuotes(value);
 
     if (NUMERIC_KEYS.has(key) && value.length > 0 && !Number.isNaN(Number(value))) {

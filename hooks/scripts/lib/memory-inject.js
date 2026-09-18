@@ -126,11 +126,41 @@ function excerpt(text, max) {
  * Ordering: project memories + playbooks first, then cross-project
  * patterns; contrast pairs ride along compactly.
  */
-function buildMemorySection({ root, digest = {}, budget = null } = {}) {
-  const { store, reason } = openExistingStore();
-  if (!store) return { text: null, reason };
+/**
+ * Notes tier: when a notes directory is configured (memory/notes-index.js),
+ * the same recall terms are put to the user's own notes first, and the
+ * answer is their lines with provenance. This is the gateway half of the
+ * memory tier: handoff reads the notes the user already keeps instead of
+ * keeping a copy of them. Up to NOTES_AT_START lines, inside the same cap.
+ */
+const NOTES_AT_START = 3;
+function buildNotesLines(root, terms, cap) {
+  try {
+    const notes = require(path.join(__dirname, '..', '..', '..', 'memory', 'notes-index.js'));
+    const dir = notes.notesDir(root);
+    if (!dir) return [];
+    const index = notes.loadIndex(dir);
+    if (!index) return [];
+    const { hits, confidence } = notes.query(index, terms.join(' '), { limit: NOTES_AT_START });
+    if (!hits.length || confidence < 0.3) return [];
+    const text = notes.formatHits(hits, { budget: cap, heading: '[notes]' });
+    return text ? text.split('\n').slice(1) : [];
+  } catch {
+    return []; // the notes tier is a bonus, never a blocker
+  }
+}
 
+function buildMemorySection({ root, digest = {}, budget = null } = {}) {
   const cap = budget === null ? Number(process.env.HANDOFF_MEMORY_INJECT_CHARS) || DEFAULT_BUDGET : budget;
+  const notesTerms = buildRecallTerms(root, digest);
+  const notesLines = buildNotesLines(root, notesTerms, Math.floor(cap / 2));
+  const { store, reason } = openExistingStore();
+  if (!store) {
+    if (notesLines.length === 0) return { text: null, reason };
+    const header = `(auto-recall: ${notesTerms.slice(0, 3).join(', ')}${notesTerms.length > 3 ? ', …' : ''})`;
+    return { text: [header, ...notesLines].join('\n'), reason: null };
+  }
+
   // The store's project key is the frontmatter project when recorded (it is
   // the basename at /handoff time); the directory basename is the fallback
   // for projects whose HANDOFF.md names something else or is missing.
@@ -146,7 +176,7 @@ function buildMemorySection({ root, digest = {}, budget = null } = {}) {
     }
     const query = terms.join(' ');
     const out = recall(store, { query, project: homeProject, limit: RECALL_LIMIT });
-    if (out.results.length === 0) {
+    if (out.results.length === 0 && notesLines.length === 0) {
       store.close();
       return { text: null, reason: 'no matching memories' };
     }
@@ -163,6 +193,13 @@ function buildMemorySection({ root, digest = {}, budget = null } = {}) {
     }
     for (const r of patterns) {
       const line = budgetLine(r);
+      if (lines.join('\n').length + line.length > cap) break;
+      lines.push(line);
+    }
+
+    // Notes last: the ceiling trimmer keeps the tail of a section, and the
+    // user's own lines are the ones to keep.
+    for (const line of notesLines) {
       if (lines.join('\n').length + line.length > cap) break;
       lines.push(line);
     }

@@ -246,6 +246,46 @@ with a 30-day half-life computed at read time (never batch-rewritten);
 `memory_confirm` refreshes `last_confirmed_at`. Recall labels every memory
 with project, learned date, and stored + effective confidence.
 
+### The gateway (3.1): the notes you already keep, at the decision point
+
+The anti-vault argument above was half right. A note you must remember to
+look up is dead weight; a store that copies the notes and recalls the copy
+is a second vault with the same problem plus drift. Measured on the owner's
+setup, the imported copy recalled 0 relevant items in 8 sessions while the
+notes tree it came from answered the same questions with lines that could
+be opened and checked. So 3.1 stops copying and starts reading.
+
+Point handoff at a directory of markdown notes, any tree with frontmatter
+or headings:
+
+```
+export HANDOFF_NOTES_DIR=~/notes          # or
+echo '{"notesDir": "~/notes"}' > ~/.config/handoff/config.json   # or per project: .handoff/config.json
+```
+
+Three things then happen, none of them a model call:
+
+- **Prompt router** (`UserPromptSubmit`): every prompt gets one typed
+  decision, `{recall, confidence, matched, notes}`, from a lexical index
+  built once and cached (47 ms to build for 328 notes, 11 ms cached).
+  Confidence is the share of the prompt's six rarest tokens the top note
+  covers; corpus stopwords never count. Over the threshold (0.55), at most
+  600 characters of the notes' own lines are injected, each ending in
+  `path:line · date`. Under it, nothing. Calibrated on 77 real prompts: it
+  fires on 6% of them, about 310 characters per session. Every decision is
+  logged to `router-log.jsonl` so precision can be measured against what
+  the session then read. `HANDOFF_ROUTER=off`, `HANDOFF_ROUTER_THRESHOLD`,
+  `HANDOFF_ROUTER_BUDGET` tune or silence it.
+- **Session-start tier**: the recall terms (repo, branch, goal, recent
+  commit subjects) are put to the notes first; up to three provenance lines
+  join the Memory section.
+- **`/handoff-recall "<question>"`**: the same reader, pulled on demand.
+
+The store keeps what only a session can know: episodes with their git
+state, the digest, the checkpoints. The notes stay where the user keeps
+them, and the answer is always a line they can open. That is the whole
+point: no confabulated summary, no second copy to drift.
+
 ### The five compounding layers
 
 The four-layer core is a fact store. What makes v3 compound is five layers
@@ -355,7 +395,7 @@ keep it standalone, offline, and zero-dependency like the rest of the plugin.
 
 ## Versioning
 
-Handoff is `3.0.2`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
+Handoff is `3.1.0`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
 and `package.json` — all three must agree (a freshness gate in `scripts/check-version-freshness.js`
 enforces it). See `CHANGELOG.md` for release history.
 

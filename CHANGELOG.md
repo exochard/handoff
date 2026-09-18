@@ -2,6 +2,59 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.1.0 — 2026-09-18
+
+### Added
+
+- **The gateway: handoff reads the notes the user already keeps.** A new
+  reader, `memory/notes-index.js`, indexes a directory of markdown notes
+  (an Obsidian vault, a docs tree, a memory directory) into a lexical index
+  with inverse document frequency, cached and keyed on the tree's file
+  count and newest mtime. Nothing is copied into the store; every answer is
+  a line the note itself contains, with `path:line · date` beside it.
+  Configured by `HANDOFF_NOTES_DIR`, the project's `.handoff/config.json`
+  `notesDir`, or `~/.config/handoff/config.json`; unconfigured, every
+  reader is silent. Measured on a 328-note tree: index build 47 ms, cached
+  load 11 ms.
+- **Prompt router, `hooks/scripts/prompt-router.js` (UserPromptSubmit).**
+  One typed decision per prompt, no model call: `{recall, confidence,
+  matched, notes}`. Confidence is the share of the prompt's six rarest
+  tokens that the top note covers, so a long prompt is judged on its
+  distinctive words; corpus stopwords (tokens in more than half the notes)
+  never count. When confidence reaches the threshold (0.55, env
+  `HANDOFF_ROUTER_THRESHOLD`) and at least two of those tokens match, at
+  most 600 characters (`HANDOFF_ROUTER_BUDGET`) of note lines are injected.
+  Calibrated on 77 real prompts from eight sessions against that tree:
+  fires on 6% of prompts, about 310 characters per session; at 0.5 it fires
+  on 12% and half of the notes it names are used later in the session, by
+  name. Prompts the harness writes (task notifications, command echoes) are
+  skipped. Every decision, not the prompt, is appended to
+  `<store dir>/router-log.jsonl` for later precision measurement.
+  `HANDOFF_ROUTER=off` silences it.
+- **`/handoff-recall`** and `memory/recall-notes-cli.js`: the pull side of
+  the same reader, for a question asked directly.
+- **Session-start memory tier reads the notes too.** The recall terms
+  (repo name, branch, goal, recent commit subjects) are put to the notes
+  first; up to three provenance lines join the Memory section, placed last
+  so the ceiling trimmer keeps them.
+
+### Fixed
+
+- **Block scalars in the digest frontmatter.** A `goal: >-` or
+  `next_step: |` written by a `/handoff` run was read as the literal marker,
+  so episodes were captured with the goal `>-` and recall listed
+  `[episode] >-`. The parser now folds the indented continuation lines
+  (`>` forms joined by spaces, `|` forms by newlines). Regression test in
+  tests/lib/frontmatter.test.js.
+
+### Why now
+
+The repo's CLAUDE.md holds new capability until the owner reopens the
+question; the owner did on 2026-09-18, after a measured pass over the
+whole agent environment found the store's imported facts recalled 0
+relevant items in 8 sessions while the notes tree they came from answered
+the same questions with lines that could be checked.
+
 ## handoff 3.0.2 — 2026-09-12
 
 ### Fixed
