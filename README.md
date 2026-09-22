@@ -271,10 +271,12 @@ Three things then happen, none of them a model call:
   Confidence is the share of the prompt's six rarest tokens the top note
   covers; corpus stopwords never count. Over the threshold (0.55), at most
   600 characters of the notes' own lines are injected, each ending in
-  `path:line · date`. Under it, nothing. Calibrated on 77 real prompts: it
-  fires on 6% of them, about 310 characters per session. Every decision is
-  logged to `router-log.jsonl` so precision can be measured against what
-  the session then read. `HANDOFF_ROUTER=off`, `HANDOFF_ROUTER_THRESHOLD`,
+  `path:line · date`. Under it, nothing. Prompts shorter than 30 characters
+  are skipped without a decision: they carry too few distinct tokens for the
+  score to mean anything. Calibrated on 77 real prompts: it fires on 6% of
+  them, about 310 characters per session. Every decision is logged to
+  `router-log.jsonl` so precision can be measured against what the session
+  then read. `HANDOFF_ROUTER=off`, `HANDOFF_ROUTER_THRESHOLD`,
   `HANDOFF_ROUTER_BUDGET` tune or silence it.
 - **Session-start tier**: the recall terms (repo, branch, goal, recent
   commit subjects) are put to the notes first; up to three provenance lines
@@ -395,7 +397,7 @@ keep it standalone, offline, and zero-dependency like the rest of the plugin.
 
 ## Versioning
 
-Handoff is `3.1.0`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
+Handoff is `3.1.1`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
 and `package.json` — all three must agree (a freshness gate in `scripts/check-version-freshness.js`
 enforces it). See `CHANGELOG.md` for release history.
 

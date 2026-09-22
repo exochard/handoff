@@ -2,6 +2,19 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.1.1 — 2026-09-22
+
+### Changed
+
+- **The prompt router skips prompts under 30 characters** (was 20). A week
+  of `router-log.jsonl` scored by hand on a 343-note tree: 17 recalls in
+  237 prompts, 2 of the 16 scorable ones carried a note the session needed.
+  Five of the fourteen misses were the same shape — "prompt for next
+  session" and its variants, 24 to 29 characters — which scored 0.61 to
+  0.66 and pulled the same three unrelated notes every time. A prompt that
+  short has too few distinct tokens for the lexical score to separate
+  anything. `MIN_PROMPT_LEN` is exported so callers can assert on it.
+
 ## handoff 3.1.0 — 2026-09-18
 
 ### Added

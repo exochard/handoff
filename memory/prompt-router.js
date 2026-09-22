@@ -36,7 +36,11 @@ const os = require('os');
 const path = require('path');
 const notes = require('./notes-index.js');
 
-const MIN_PROMPT_LEN = 20;
+// A prompt this short carries too few distinct tokens for the lexical score
+// to mean anything: at 20 characters, "prompt for next session" and its
+// variants scored 0.61 to 0.66 and pulled the same three unrelated notes
+// every time (5 of 14 noise recalls in a scored week).
+const MIN_PROMPT_LEN = 30;
 const DEFAULT_THRESHOLD = 0.55; // share of the prompt's idf weight the top note must cover
 const MIN_MATCHED = 2; // distinct prompt tokens the top note must contain
 const DEFAULT_BUDGET = 600; // characters injected at most
@@ -145,4 +149,4 @@ function runHook() {
   }) + '\n');
 }
 
-module.exports = { decide, route, runHook, isSystemGenerated, DEFAULT_THRESHOLD, MIN_MATCHED, DEFAULT_BUDGET };
+module.exports = { decide, route, runHook, isSystemGenerated, DEFAULT_THRESHOLD, MIN_MATCHED, MIN_PROMPT_LEN, DEFAULT_BUDGET };

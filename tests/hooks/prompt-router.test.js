@@ -96,6 +96,16 @@ test('prompts the harness writes are skipped without a decision', () => {
   assert.strictEqual(run({ prompt: 'short one', cwd: os.tmpdir() }), '');
 });
 
+test('a prompt under MIN_PROMPT_LEN is skipped even when the notes cover it', () => {
+  const short = 'panes not windows';   // 17 characters, the notes match it
+  assert.ok(short.length < router.MIN_PROMPT_LEN);
+  const before = fs.existsSync(path.join(storeDir, 'router-log.jsonl')) ? fs.readFileSync(path.join(storeDir, 'router-log.jsonl'), 'utf8').split('\n').filter(Boolean).length : 0;
+  assert.strictEqual(run({ prompt: short, cwd: os.tmpdir() }), '');
+  const after = fs.existsSync(path.join(storeDir, 'router-log.jsonl')) ? fs.readFileSync(path.join(storeDir, 'router-log.jsonl'), 'utf8').split('\n').filter(Boolean).length : 0;
+  assert.strictEqual(after, before, 'skipped without a decision, so nothing is logged');
+  assert.ok(run({ prompt: 'open the parallel lanes as split panes', cwd: os.tmpdir() }) !== '');
+});
+
 test('HANDOFF_ROUTER=off silences everything; malformed stdin never fails the hook', () => {
   assert.strictEqual(run({ prompt: PROMPT, cwd: os.tmpdir() }, { HANDOFF_ROUTER: 'off' }), '');
   const r = spawnSync(process.execPath, [SCRIPT], { input: 'not json', encoding: 'utf8', env: { ...process.env, HANDOFF_NOTES_DIR: notesRoot } });
