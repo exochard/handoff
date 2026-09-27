@@ -44,7 +44,11 @@ const EPISODE_COLS = 'id, project, project_path, branch, started_at, ended_at, g
 function openSqliteStore(dir, reason) {
   const { DatabaseSync } = require('node:sqlite');
   const dbFile = path.join(dir, 'memory.db');
-  const db = new DatabaseSync(dbFile);
+  // SessionEnd hooks of parallel sessions write at once. Without a busy
+  // timeout the loser failed with "database is locked" and its episode was
+  // lost; WAL keeps readers from blocking the writer.
+  const db = new DatabaseSync(dbFile, { timeout: 2000 });
+  if (db.prepare('PRAGMA journal_mode').get().journal_mode !== 'wal') db.exec('PRAGMA journal_mode=WAL');
   migrate(db);
 
   const stmts = {

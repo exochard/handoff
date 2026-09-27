@@ -36,6 +36,59 @@ test('backend detection probes node:sqlite + FTS5 and names a reason', () => {
   console.log(`      detected backend: ${detection.name} (${detection.reason})`);
 });
 
+test('sqlite: a write that meets another process holding the lock waits instead of failing', () => {
+  if (detectBackend().name !== 'sqlite') {
+    console.log('      (sqlite unavailable on this node; skipped)');
+    return;
+  }
+  const fs = require('fs');
+  const os = require('os');
+  const { spawn, spawnSync } = require('child_process');
+  const memDir = path.join(__dirname, '..', '..', 'memory');
+  const { openStore } = require(path.join(memDir, 'store.js'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-lock-'));
+  const first = openStore({ dir, backend: 'sqlite' });
+  first.close();
+  const { DatabaseSync } = require('node:sqlite');
+  const probe = new DatabaseSync(path.join(dir, 'memory.db'));
+  assert.strictEqual(probe.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+  probe.close();
+
+  const locked = path.join(dir, 'locked');
+  const done = path.join(dir, 'done');
+  const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const holder = spawn(process.execPath, ['-e', `
+    const fs = require('fs');
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(${JSON.stringify(path.join(dir, 'memory.db'))});
+    db.exec('BEGIN IMMEDIATE');
+    db.exec("INSERT INTO schema_meta (key, value) VALUES ('lock-holder', '1')");
+    fs.writeFileSync(${JSON.stringify(locked)}, '1');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+    db.exec('COMMIT');
+    db.close();
+    fs.writeFileSync(${JSON.stringify(done)}, '1');
+  `], { stdio: 'ignore' });
+  for (let i = 0; i < 500 && !fs.existsSync(locked); i++) sleep(10);
+  assert.ok(fs.existsSync(locked), 'the holder took the write lock');
+
+  const writer = spawnSync(process.execPath, ['-e', `
+    const { openStore } = require(${JSON.stringify(path.join(memDir, 'store.js'))});
+    const capture = require(${JSON.stringify(path.join(memDir, 'capture.js'))});
+    const store = openStore({ dir: ${JSON.stringify(dir)}, backend: 'sqlite' });
+    const ep = capture.recordEpisode(store, { project: 'demo', goal: 'concurrent session end' });
+    store.close();
+    process.stdout.write(ep.id);
+  `], { encoding: 'utf8', timeout: 10000 });
+  for (let i = 0; i < 500 && !fs.existsSync(done); i++) sleep(10);
+  holder.kill();
+  assert.strictEqual(writer.status, 0, `writer failed: ${writer.stderr}`);
+  const after = openStore({ dir, backend: 'sqlite' });
+  assert.ok(after.getEpisode(writer.stdout), 'the episode written under contention is stored');
+  after.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 runStoreContractSuite('sqlite', 'sqlite', test);
 runStoreContractSuite('jsonl', 'jsonl', test);
 
