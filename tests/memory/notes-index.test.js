@@ -284,6 +284,8 @@ test('recall CLI: --file reads the question from a file; the skill uses it, not 
   assert.ok(!/(?<!<)<<(?!<)-?\s*['"]?[A-Za-z_]/.test(skill), 'a heredoc terminator can be closed by the question itself');
   assert.match(skill, /Write tool/);
   assert.match(skill, /--file/);
+  assert.ok(!/\/tmp\/[\w.-]+\.txt/.test(skill), 'a fixed path collides between sessions and can be pre-created by another user');
+  assert.match(skill, /mktemp/, 'the model gets a fresh private file');
   const { spawnSync } = require('child_process');
   const cli = path.join(__dirname, '..', '..', 'memory', 'recall-notes-cli.js');
   const q = path.join(cache, 'question.txt');

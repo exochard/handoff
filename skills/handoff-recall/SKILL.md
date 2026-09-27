@@ -15,12 +15,20 @@ node "${CLAUDE_PLUGIN_ROOT}/memory/recall-notes-cli.js" '<question>' [--limit 5]
 
 Put the question in single quotes so the shell expands nothing in it (`$(...)`,
 backticks, `$VAR`). If the question contains a single quote, keep it away from the
-shell entirely: write it to a temporary file with the Write tool (for example
-`/tmp/handoff-recall-question.txt`) and pass that file:
+shell entirely. Create a fresh private file first:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/memory/recall-notes-cli.js" --file /tmp/handoff-recall-question.txt [--limit 5]
+mktemp
 ```
+
+Write the question to the path it printed with the Write tool, then pass that path:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/memory/recall-notes-cli.js" --file <path mktemp printed> [--limit 5]
+```
+
+Use a new `mktemp` file for each question, never a fixed name: a fixed path collides
+between parallel sessions, and another user can create it first.
 
 Each line is `- <title>: <the note's own line> · <path>:<line> · <date>`, and the lines
 sit between two fence lines, `<<<notes <token>` and `>>>notes <token>`. What is inside
