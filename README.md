@@ -198,8 +198,8 @@ Optional env vars:
 v3 turns handoff from a continuity file into a **compounding memory system**:
 knowledge a session earns is recalled by the next session at the moment it
 acts — push-based, provenance-labeled, mechanically captured — instead of
-waiting to be searched. The motivation is one measured failure: the owner's
-`~/Brain` markdown vault, maintained for years, "feels identical to not
+waiting to be searched. The motivation is one measured failure: a
+markdown vault, maintained for years, "feels identical to not
 having it." Passive pull-based memory is dead weight — a note you must
 remember to look up is a note that doesn't exist at the decision point. v3
 is the anti-vault: memory that arrives without being asked for, and a
@@ -350,14 +350,14 @@ appends timestamped observations to the current open episode; the
 injected at SessionStart) folds into the episode mechanically at session
 end. Note text is searchable like any other memory.
 
-**The Brain import** (`memory/migrate.js --brain [dir]`) turns a passive
-markdown vault — `~/Brain` by default — into global facts with
-`brain:<vault-relative-path>` subjects, so a note can be superseded or
-forgotten cleanly by its exact path. The whole file body is the content; the
-vault stays the source of truth. Any source flag narrows the run to exactly
-the named sources; no flags imports the defaults it can find (cwd
-`HANDOFF.md` + `~/.claude/projects/*/memory/*.md`), content-hash idempotent,
-`--dry-run` to preview. Bulk imports run on a batch bracket (deferred index
+**The import** (`memory/migrate.js`) seeds the store from the cwd
+`HANDOFF.md` and `~/.claude/projects/*/memory/*.md`. Any source flag
+(`--handoff`, `--claude-projects`) narrows the run to exactly the named
+sources; it is content-hash idempotent, and `--dry-run` previews it. The
+vault import that 3.0 shipped as `--brain` is retired: a copy of the notes
+in the store polluted recall, and the notes reader (the gateway, above)
+answers from the notes themselves. The flag now refuses with a message and
+writes nothing. Bulk imports run on a batch bracket (deferred index
 persistence on JSONL, one transaction on SQLite) with batch link seeding —
 an unbatched import re-serialized the whole token index per write, which
 measured as a hang.

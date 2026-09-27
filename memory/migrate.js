@@ -20,12 +20,11 @@
  *     enough to use as a project label; global scope is the honest choice.
  *     MEMORY.md index files are skipped — importing them would duplicate
  *     the individual memory files they link to.
- *   Markdown vaults (the owner's ~/Brain by default; --brain [dir]) -> global
- *     facts with provenance subject 'brain:<vault-relative-path>' (extension
- *     dropped), so a note can be superseded or forgotten cleanly by that
- *     exact subject. The whole file body is the content — the vault is the
- *     source of truth, nothing is summarized. A missing directory is a clean
- *     skip message, not an error.
+ *
+ * Markdown vaults are not imported. The --brain vault import is retired:
+ * a copy of the notes in the store polluted recall, and the notes reader
+ * (notes-index.js, `notesDir`) answers from the notes themselves. The flag
+ * refuses with a message and writes nothing.
  *
  * Idempotency is content-hash dedupe: re-running imports nothing already
  * present with identical content (including tombstoned facts — an import
@@ -39,12 +38,10 @@
  *
  * Source scoping: with no source flags the run imports every default it
  * can find (cwd HANDOFF.md + ~/.claude/projects). Any source flag narrows
- * the run to exactly the named sources — `--brain [dir]` alone imports
- * only the vault (defaulting to ~/Brain), never the ambient corpora.
+ * the run to exactly the named sources.
  *
  * Usage: node memory/migrate.js [--dry-run] [--handoff <path>]
- *          [--claude-projects <dir>] [--brain [dir]] [--dir <storeDir>]
- *          [--backend <name>]
+ *          [--claude-projects <dir>] [--dir <storeDir>] [--backend <name>]
  */
 
 const fs = require('fs');
@@ -257,60 +254,9 @@ function planClaudeMemory(store, projectsDir) {
   return planned;
 }
 
-function walkMarkdownFiles(dir, out = []) {
-  let entries = [];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      walkMarkdownFiles(full, out);
-    } else if (entry.isFile() && entry.name.endsWith('.md')) {
-      out.push(full);
-    }
-  }
-  return out.sort();
-}
-
-/**
- * Import a markdown vault (the owner's ~/Brain by default) as global facts.
- * Provenance subject is 'brain:<vault-relative-path>' (extension dropped)
- * so a note can be superseded or forgotten cleanly by that exact subject.
- * The whole file body is the content (capped) — the vault IS the source of
- * truth, nothing is summarized. A missing directory is a clean skip, not
- * an error: an import source that was never there imports nothing.
- */
-function planBrain(store, brainDir) {
-  const planned = { facts: [], skipped: 0, files: 0 };
-  if (!fs.existsSync(brainDir)) {
-    planned.missing = true;
-    return planned;
-  }
-  for (const file of walkMarkdownFiles(brainDir)) {
-    planned.files += 1;
-    const rel = path.relative(brainDir, file).replace(/\\/g, '/').replace(/\.md$/, '');
-    const subject = `brain:${rel}`;
-    const content = cap(fs.readFileSync(file, 'utf8'), CONTENT_CAP);
-    if (content.trim() === '') {
-      planned.skipped += 1;
-      continue;
-    }
-    const existing = store ? store.findFacts({ subject, project: null }) : [];
-    if (existing.some((f) => f.content === content)) {
-      planned.skipped += 1;
-      continue;
-    }
-    planned.facts.push({ kind: 'fact', subject, content, project: null });
-  }
-  return planned;
-}
-
 // --- apply: writes (skipped entirely under dryRun) ---
 
-function runImport({ store, handoffPath = null, claudeProjectsDir = null, brainDir = null, now = new Date().toISOString(), dryRun = false } = {}) {
+function runImport({ store, handoffPath = null, claudeProjectsDir = null, now = new Date().toISOString(), dryRun = false } = {}) {
   const report = {
     dryRun,
     episodes: 0,
@@ -322,23 +268,17 @@ function runImport({ store, handoffPath = null, claudeProjectsDir = null, brainD
 
   const handoff = handoffPath ? planHandoff(store, handoffPath, now) : null;
   const claude = claudeProjectsDir ? planClaudeMemory(store, claudeProjectsDir) : null;
-  const brain = brainDir ? planBrain(store, brainDir) : null;
 
   if (handoff) {
     if (handoff.error) report.errors.push(`HANDOFF.md: ${handoff.error}`);
     report.skipped += handoff.skipped;
   }
   if (claude) report.skipped += claude.skipped;
-  if (brain) {
-    report.skipped += brain.skipped;
-    if (brain.missing) report.errors.push(`brain: directory not found: ${brainDir} (skipped)`);
-  }
 
   if (dryRun) {
     report.episodes = handoff && handoff.episode ? 1 : 0;
     report.facts = (handoff ? handoff.facts.length : 0)
-      + (claude ? claude.facts.length : 0)
-      + (brain ? brain.facts.length : 0);
+      + (claude ? claude.facts.length : 0);
     report.patterns = handoff ? handoff.patterns.length : 0;
     return report;
   }
@@ -363,7 +303,6 @@ function runImport({ store, handoffPath = null, claudeProjectsDir = null, brainD
     for (const f of [
       ...(handoff ? handoff.facts : []),
       ...(claude ? claude.facts : []),
-      ...(brain ? brain.facts : []),
     ]) {
       const { fact } = capture.recordFact(store, {
         kind: f.kind,
@@ -406,17 +345,12 @@ function runImport({ store, handoffPath = null, claudeProjectsDir = null, brainD
 }
 
 function parseArgs(argv) {
-  const opts = { dryRun: false, handoff: null, claudeProjects: null, brain: null, dir: null, backend: null };
+  const opts = { dryRun: false, handoff: null, claudeProjects: null, dir: null, backend: null };
   for (let i = 2; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--dry-run') opts.dryRun = true;
     else if (arg === '--handoff') opts.handoff = argv[++i];
     else if (arg === '--claude-projects') opts.claudeProjects = argv[++i];
-    else if (arg === '--brain') {
-      // `--brain` alone imports the default ~/Brain vault; `--brain <dir>`
-      // imports an explicit directory.
-      opts.brain = argv[i + 1] !== undefined && !argv[i + 1].startsWith('--') ? argv[++i] : path.join(os.homedir(), 'Brain');
-    }
     else if (arg === '--dir') opts.dir = argv[++i];
     else if (arg === '--backend') opts.backend = argv[++i];
     else throw new Error(`unknown argument: ${arg}`);
@@ -424,14 +358,22 @@ function parseArgs(argv) {
   return opts;
 }
 
+const BRAIN_RETIRED =
+  'migrate: --brain is retired. Importing a notes vault into the store copied it and polluted recall; '
+  + 'handoff now reads the notes where they are. Set notesDir in ~/.config/handoff/config.json '
+  + '(or HANDOFF_NOTES_DIR) instead. Nothing was written.';
+
 function main() {
+  if (process.argv.slice(2).includes('--brain')) {
+    console.error(BRAIN_RETIRED);
+    process.exit(2);
+  }
   const opts = parseArgs(process.argv);
-  // Source scoping: any explicit source flag (--handoff / --claude-projects /
-  // --brain) narrows the run to exactly the given sources. With no source
-  // flags at all, the run imports the defaults it can find: the cwd's
-  // HANDOFF.md and ~/.claude/projects. The brain vault is always an
-  // explicit opt-in — `--brain` alone means "the vault only".
-  const anySource = Boolean(opts.handoff || opts.claudeProjects || opts.brain);
+  // Source scoping: any explicit source flag (--handoff / --claude-projects)
+  // narrows the run to exactly the given sources. With no source flags at
+  // all, the run imports the defaults it can find: the cwd's HANDOFF.md and
+  // ~/.claude/projects.
+  const anySource = Boolean(opts.handoff || opts.claudeProjects);
   const handoffPath = opts.handoff || (anySource ? null : path.join(process.cwd(), 'HANDOFF.md'));
   const claudeProjects = opts.claudeProjects
     || (anySource ? null : path.join(os.homedir(), '.claude', 'projects'));
@@ -446,7 +388,6 @@ function main() {
     store,
     handoffPath: handoffPath && fs.existsSync(handoffPath) ? handoffPath : null,
     claudeProjectsDir: claudeProjects,
-    brainDir: opts.brain,
     dryRun: opts.dryRun,
   });
   console.log(JSON.stringify(report, null, 2));
@@ -462,4 +403,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { runImport, planHandoff, planClaudeMemory, planBrain, parseMemoryFile, contentHash };
+module.exports = { runImport, planHandoff, planClaudeMemory, parseMemoryFile, contentHash };

@@ -19,8 +19,9 @@
  * the notes depends on the prompt. Measured before this hook existed, an
  * unconditional per-prompt reminder cost 245 bytes on every one of 110
  * prompts and a session-start recall of 3 items was relevant 0 times in 8
- * sessions. The decision here is calibrated offline (scripts/
- * calibrate-router.js) on prompt/outcome pairs the operator supplies.
+ * sessions. The threshold is calibrated offline, by scoring the decisions
+ * in router-log.jsonl against what each session then used (CHANGELOG 3.1.0,
+ * 3.1.1, 3.2.0).
  *
  * Skipped without a decision: prompts the harness writes (task
  * notifications, command echoes), prompts under MIN_PROMPT_LEN, and every
