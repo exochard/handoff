@@ -351,17 +351,17 @@ appends timestamped observations to the current open episode; the
 injected at SessionStart) folds into the episode mechanically at session
 end. Note text is searchable like any other memory.
 
-**The import** (`memory/migrate.js`) seeds the store from the cwd
-`HANDOFF.md` and `~/.claude/projects/*/memory/*.md`. Any source flag
-(`--handoff`, `--claude-projects`) narrows the run to exactly the named
-sources; it is content-hash idempotent, and `--dry-run` previews it. The
-vault import that 3.0 shipped as `--brain` is retired: a copy of the notes
-in the store polluted recall, and the notes reader (the gateway, above)
-answers from the notes themselves. The flag now refuses with a message and
-writes nothing. Bulk imports run on a batch bracket (deferred index
-persistence on JSONL, one transaction on SQLite) with batch link seeding —
-an unbatched import re-serialized the whole token index per write, which
-measured as a hang.
+**The import** (`memory/migrate.js`) seeds the store from a `HANDOFF.md`
+(`--handoff <path>`) and Claude Code memory files (`--claude-projects
+<dir>`, e.g. `~/.claude/projects`). It imports exactly the named sources and
+nothing by default; it is content-hash idempotent, and `--dry-run` previews
+it. The vault import that 3.0 shipped as `--brain` is retired: a copy of the
+notes in the store polluted recall, and the notes reader (the gateway,
+above) answers from the notes themselves. The flag now refuses with a
+message and writes nothing. Bulk imports run on a batch bracket (deferred
+index persistence on JSONL, one transaction on SQLite) with batch link
+seeding — an unbatched import re-serialized the whole token index per write,
+which measured as a hang.
 
 **The measured claim.** `npm run benchmark` now also runs the compounding
 benchmark: the same recurring tasks executed memory-wiped vs memory-pre-seeded

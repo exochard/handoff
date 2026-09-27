@@ -36,12 +36,11 @@
  * nothing; when no store exists yet it plans against an empty one. It must
  * never create store files.
  *
- * Source scoping: with no source flags the run imports every default it
- * can find (cwd HANDOFF.md + ~/.claude/projects). Any source flag narrows
- * the run to exactly the named sources.
+ * Source scoping: the run imports exactly the named sources, and with no
+ * source flag it imports nothing and exits 2 with the flags it accepts.
  *
- * Usage: node memory/migrate.js [--dry-run] [--handoff <path>]
- *          [--claude-projects <dir>] [--dir <storeDir>] [--backend <name>]
+ * Usage: node memory/migrate.js [--dry-run] (--handoff <path> |
+ *          --claude-projects <dir>)... [--dir <storeDir>] [--backend <name>]
  */
 
 const fs = require('fs');
@@ -363,20 +362,27 @@ const BRAIN_RETIRED =
   + 'handoff now reads the notes where they are. Set notesDir in ~/.config/handoff/config.json '
   + '(or HANDOFF_NOTES_DIR) instead. Nothing was written.';
 
+const NO_SOURCE =
+  'migrate: name what to import; nothing runs by default.\n'
+  + '  --handoff <path>          a HANDOFF.md (episode, facts, avoid patterns)\n'
+  + '  --claude-projects <dir>   Claude Code memory files, e.g. ~/.claude/projects\n'
+  + 'Add --dry-run to preview the plan without writing.';
+
 function main() {
   if (process.argv.slice(2).includes('--brain')) {
     console.error(BRAIN_RETIRED);
     process.exit(2);
   }
   const opts = parseArgs(process.argv);
-  // Source scoping: any explicit source flag (--handoff / --claude-projects)
-  // narrows the run to exactly the given sources. With no source flags at
-  // all, the run imports the defaults it can find: the cwd's HANDOFF.md and
-  // ~/.claude/projects.
-  const anySource = Boolean(opts.handoff || opts.claudeProjects);
-  const handoffPath = opts.handoff || (anySource ? null : path.join(process.cwd(), 'HANDOFF.md'));
-  const claudeProjects = opts.claudeProjects
-    || (anySource ? null : path.join(os.homedir(), '.claude', 'projects'));
+  // Nothing runs by default: a dry run with the implicit defaults (the cwd's
+  // HANDOFF.md and every ~/.claude/projects memory) once planned 203 global
+  // facts. The caller names each source.
+  if (!opts.handoff && !opts.claudeProjects) {
+    console.error(NO_SOURCE);
+    process.exit(2);
+  }
+  const handoffPath = opts.handoff;
+  const claudeProjects = opts.claudeProjects;
 
   // Dry-run against a not-yet-existing store must not create it.
   let store = null;

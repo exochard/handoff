@@ -300,6 +300,25 @@ test('CLI: --dry-run prints a plan and creates no store files', () => {
   assert.ok(!fs.existsSync(storeDir), 'CLI dry-run must not create the store dir');
 });
 
+test('CLI: with no source flag it imports nothing and says which flags exist', () => {
+  const { spawnSync } = require('child_process');
+  const dir = mkdtemp();
+  fs.writeFileSync(path.join(dir, 'HANDOFF.md'), HANDOFF_FIXTURE, 'utf8'); // an ambient default, must be ignored
+  const storeDir = path.join(dir, 'cli-store');
+  for (const args of [[], ['--dry-run'], ['--dir', storeDir]]) {
+    const res = spawnSync(
+      process.execPath,
+      [path.join(__dirname, '..', '..', 'memory', 'migrate.js'), ...args, '--backend', 'jsonl'],
+      { cwd: dir, encoding: 'utf8', timeout: 10000, env: { ...process.env, HOME: dir, HANDOFF_MEMORY_DIR: storeDir } }
+    );
+    assert.strictEqual(res.status, 2, args.join(' '));
+    assert.strictEqual(res.stdout, '', 'no plan is printed');
+    assert.match(res.stderr, /--handoff/);
+    assert.match(res.stderr, /--claude-projects/);
+    assert.ok(!fs.existsSync(storeDir), 'no store is created');
+  }
+});
+
 test('CLI: the retired --brain import refuses with a message and writes nothing', () => {
   const { spawnSync } = require('child_process');
   const dir = mkdtemp();

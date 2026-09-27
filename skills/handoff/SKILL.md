@@ -210,8 +210,8 @@ with what worked (`memory_remember` captures the fact; the pattern tallies surfa
 through the same store). Keep subject lines short and searchable — SessionStart derives
 its recall query from the repo name, branch, goal line, and recent commit subjects.
 Nothing is imported implicitly: only what the user explicitly approves enters the store
-this way (bulk imports, when wanted, run through `node memory/migrate.js --dry-run`
-first).
+this way (bulk imports, when wanted, name their source and run through
+`node memory/migrate.js --dry-run --handoff <path>` or `--claude-projects <dir>` first).
 
 If the user picks [b] (or both): append it to this project's Claude Code memory file at
 `~/.claude/projects/<root-path-with-/-replaced-by-->/memory/` (the built-in, per-project
