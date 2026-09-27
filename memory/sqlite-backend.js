@@ -17,6 +17,7 @@
  * both backends are pinned to: shape and ordering, not identical scores.
  */
 
+const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const {
@@ -55,6 +56,26 @@ const BUSY_TIMEOUT_MS = 2000;
  * -shm file and cannot get one, so a plain read-only open fails; no writer
  * can change it either, so it is opened immutable.
  */
+const SQLITE_READONLY = 8;
+const SQLITE_CANTOPEN = 14;
+
+/**
+ * Immutable skips all locking, so it is only safe when no writer can exist:
+ * the plain read-only open failed because the store is read-only or cannot
+ * be opened (a WAL store with no -shm file), and nobody can write its
+ * directory. Anything else, SQLITE_BUSY above all, is a real error.
+ */
+function immutableFallbackAllowed(err, dir) {
+  const primary = err && typeof err.errcode === 'number' ? err.errcode & 0xff : null;
+  if (primary !== SQLITE_READONLY && primary !== SQLITE_CANTOPEN) return false;
+  try {
+    fs.accessSync(dir, fs.constants.W_OK);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function openDatabase(dbFile, readOnly) {
   const { DatabaseSync } = require('node:sqlite');
   if (!readOnly) {
@@ -71,8 +92,9 @@ function openDatabase(dbFile, readOnly) {
   try {
     db = new DatabaseSync(dbFile, { readOnly: true, timeout: BUSY_TIMEOUT_MS });
     db.prepare('SELECT 1 FROM schema_meta LIMIT 1').get();
-  } catch {
+  } catch (err) {
     if (db) db.close();
+    if (!immutableFallbackAllowed(err, path.dirname(dbFile))) throw err;
     const url = pathToFileURL(dbFile);
     url.searchParams.set('immutable', '1');
     db = new DatabaseSync(url, { readOnly: true });
@@ -538,4 +560,4 @@ function openSqliteStore(dir, reason, { readOnly = false } = {}) {
   return store;
 }
 
-module.exports = { openSqliteStore };
+module.exports = { openSqliteStore, immutableFallbackAllowed };

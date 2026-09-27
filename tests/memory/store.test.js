@@ -89,6 +89,29 @@ test('sqlite: a write that meets another process holding the lock waits instead 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('sqlite: only a read-only or unopenable store in an unwritable dir is opened immutable', () => {
+  if (detectBackend().name !== 'sqlite') return;
+  const fs = require('fs');
+  const os = require('os');
+  const { immutableFallbackAllowed } = require(path.join(__dirname, '..', '..', 'memory', 'sqlite-backend.js'));
+  const writable = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-ro-w-'));
+  const locked = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-ro-l-'));
+  fs.chmodSync(locked, 0o555);
+  const err = (errcode) => Object.assign(new Error('x'), { code: 'ERR_SQLITE_ERROR', errcode });
+  try {
+    assert.strictEqual(immutableFallbackAllowed(err(1544), locked), true, 'READONLY_DIRECTORY');
+    assert.strictEqual(immutableFallbackAllowed(err(8), locked), true, 'READONLY');
+    assert.strictEqual(immutableFallbackAllowed(err(14), locked), true, 'CANTOPEN');
+    assert.strictEqual(immutableFallbackAllowed(err(5), locked), false, 'BUSY never goes immutable');
+    assert.strictEqual(immutableFallbackAllowed(err(1544), writable), false, 'a writable dir can hold a live writer');
+    assert.strictEqual(immutableFallbackAllowed(new Error('other'), locked), false);
+  } finally {
+    fs.chmodSync(locked, 0o755);
+    fs.rmSync(locked, { recursive: true, force: true });
+    fs.rmSync(writable, { recursive: true, force: true });
+  }
+});
+
 runStoreContractSuite('sqlite', 'sqlite', test);
 runStoreContractSuite('jsonl', 'jsonl', test);
 
