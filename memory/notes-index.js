@@ -120,11 +120,25 @@ function notesDir(root) {
   return configuredNotesDir(userCfg);
 }
 
-function cacheFile() {
-  const dir = String(process.env.HANDOFF_NOTES_CACHE || '').trim()
+/** FNV-1a of the resolved tree path (same algorithm as treeStamp's mix, not
+ * crypto — see the cost note above). Two different trees indexed in the
+ * same process (a user's notesDir and, since 3.3, a project's
+ * `.handoff/sessions`) must not share one cache file: without a per-tree
+ * key the second `loadIndex` call would see `cached.dir !== dir`, rebuild,
+ * and overwrite the first tree's cache entry, so the two trees would keep
+ * evicting each other's cache on every prompt. */
+function dirCacheKey(dir) {
+  let h = 0x811c9dc5;
+  const s = path.resolve(dir);
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16);
+}
+
+function cacheFile(dir) {
+  const base = String(process.env.HANDOFF_NOTES_CACHE || '').trim()
     || String(process.env.HANDOFF_MEMORY_DIR || '').trim()
     || path.join(os.homedir(), '.local', 'share', 'handoff');
-  return path.join(dir, 'notes-index.json');
+  return path.join(base, `notes-index-${dirCacheKey(dir)}.json`);
 }
 
 /** Markdown files under `root`, bounded by `limits` and `late()`. `stopped`
@@ -282,7 +296,7 @@ function loadIndex(dir, { limits = {}, clock = Date.now } = {}) {
   let stopped = walked.stopped;
   const { stamp, stats } = stopped === 'time' ? { stamp: null, stats: [] } : treeStamp(files, late);
   if (!stamp) stopped = 'time';
-  const cf = cacheFile();
+  const cf = cacheFile(dir);
   const cached = stamp ? readCache(cf, dir, stamp, lim.maxCacheBytes) : null;
   if (cached) return cached;
 
@@ -421,4 +435,4 @@ function formatHits(hits, { budget = 600, heading = '[handoff:recall]', fence = 
   return lines.join('\n');
 }
 
-module.exports = { notesDir, loadIndex, query, formatHits, readFrontmatter, WEIGHTS, WALK_LIMITS };
+module.exports = { notesDir, loadIndex, query, formatHits, readFrontmatter, cacheFile, WEIGHTS, WALK_LIMITS };

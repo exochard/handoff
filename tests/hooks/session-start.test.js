@@ -707,15 +707,19 @@ function v2FixtureWithHeadings({ openQuestionsHeading = '## Open Questions / Blo
   return repo;
 }
 
-test('emits hookSpecificOutput.sessionTitle (project + branch + status) on startup', () => {
+test('never emits hookSpecificOutput.sessionTitle — Claude Code names sessions itself', () => {
   const dir = v2FixtureWithHeadings();
   const out = hookOutputOf(run(dir, { source: 'startup' }));
   assert.ok(out, 'expected a JSON payload');
-  assert.strictEqual(out.sessionTitle, 'fixture-project (main): in-progress');
+  assert.strictEqual(out.sessionTitle, undefined);
   assert.ok(out.additionalContext.includes('HANDOFF digest:'));
+
+  assert.strictEqual(hookOutputOf(run(dir, { source: 'resume' })).sessionTitle, undefined);
+  assert.strictEqual(hookOutputOf(run(dir, { source: 'clear' })).sessionTitle, undefined);
+  assert.strictEqual(hookOutputOf(run(dir, { source: 'compact' })).sessionTitle, undefined);
 });
 
-test('source "fork" is handled like "startup": title emitted, no compact checkpoint block', () => {
+test('source "fork" is handled like "startup": no compact checkpoint block even if one exists', () => {
   const dir = v2FixtureWithHeadings();
   writeCheckpoint(dir, {
     schema_version: 1,
@@ -727,24 +731,8 @@ test('source "fork" is handled like "startup": title emitted, no compact checkpo
 
   const out = hookOutputOf(run(dir, { source: 'fork' }));
   assert.ok(out, 'expected a JSON payload for source=fork');
-  assert.strictEqual(out.sessionTitle, 'fixture-project (main): in-progress');
   assert.ok(!out.additionalContext.includes('mechanically-written checkpoint'),
     'fork must not get the compact-only checkpoint block');
-});
-
-test('sessionTitle applies on resume but not on clear or compact', () => {
-  const dir = v2FixtureWithHeadings();
-
-  assert.ok(hookOutputOf(run(dir, { source: 'resume' })).sessionTitle);
-  assert.strictEqual(hookOutputOf(run(dir, { source: 'clear' })).sessionTitle, undefined);
-  assert.strictEqual(hookOutputOf(run(dir, { source: 'compact' })).sessionTitle, undefined);
-});
-
-test('a user-set session_title (--name / /rename) is never overwritten', () => {
-  const dir = v2FixtureWithHeadings();
-  const input = JSON.stringify({ cwd: dir, source: 'startup', session_title: 'my chosen name' });
-  const out = hookOutputOf(run(dir, { stdinOverride: input }));
-  assert.strictEqual(out.sessionTitle, undefined);
 });
 
 test('emits hookSpecificOutput.watchPaths with the absolute HANDOFF.md path', () => {
@@ -753,12 +741,15 @@ test('emits hookSpecificOutput.watchPaths with the absolute HANDOFF.md path', ()
   assert.deepStrictEqual(out.watchPaths, [path.join(fs.realpathSync(dir), 'HANDOFF.md')]);
 });
 
-test('no HANDOFF.md: no watchPaths, no sessionTitle, still exit 0', () => {
+test('no HANDOFF.md, no session_id on stdin: no watchPaths, no payload at all, still exit 0', () => {
   const dir = createTempGitRepo();
   cleanupDirs.push(dir);
   fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
   commit(dir, 'initial');
 
+  // This file's run() helper doesn't put a session_id on stdin (its stdin
+  // fixtures predate session notes), so the sessions block never builds —
+  // see tests/hooks/session-start-session-notes.test.js for that behavior.
   const result = run(dir, { source: 'startup' });
   assert.strictEqual(result.status, 0);
   assert.strictEqual((result.stdout || '').trim(), '', 'nothing to emit at all');

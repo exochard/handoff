@@ -19,6 +19,13 @@
  * Best-effort: HANDOFF_MEMORY=off or an unreadable store skips silently
  * and never breaks session end.
  *
+ * Since 3.3 this hook also finalizes this session's notes file (see
+ * memory/session-notes.js): refreshes its name from the transcript, renames
+ * it from `<date>-<id8>.md` to `<date>-<slug>.md` once a name exists, and
+ * deletes it if it never got a single note line. This runs before the
+ * git-repo check below and is independent of the memory store — a project
+ * with no git repo still gets its session notes finalized.
+ *
  * Thin wrapper over lib/checkpoint.js + lib/memory-capture.js.
  *
  * True no-op (no directory even created) when the project isn't a git
@@ -30,6 +37,7 @@
  * more, CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS overrides it (see README).
  */
 
+const path = require('path');
 const {
   isGitRepo,
   readStdin,
@@ -39,9 +47,23 @@ const {
   checkpointPath,
 } = require('./lib/checkpoint.js');
 const { captureSessionEnd } = require('./lib/memory-capture.js');
+const sessionNotes = require(path.join(__dirname, '..', '..', 'memory', 'session-notes.js'));
+
+function parseIdentity(raw) {
+  try {
+    const input = JSON.parse(raw);
+    return {
+      sessionId: input && typeof input.session_id === 'string' ? input.session_id : null,
+      transcriptPath: input && typeof input.transcript_path === 'string' ? input.transcript_path : null,
+    };
+  } catch {
+    return { sessionId: null, transcriptPath: null };
+  }
+}
 
 function main() {
-  const { cwd, root } = resolveFromStdin(readStdin());
+  const raw = readStdin();
+  const { cwd, root } = resolveFromStdin(raw);
 
   if (root === null) {
     process.stdout.write(
@@ -50,6 +72,17 @@ function main() {
         'No checkpoint was written; run /handoff from the new location once you notice.\n'
     );
     process.exit(0);
+  }
+
+  // Session notes: independent of git and of the memory store below — a
+  // non-git project still gets its session notes file finalized. Best-
+  // effort; finalizeSession already never throws, but this hook must never
+  // break session end regardless.
+  try {
+    const { sessionId, transcriptPath } = parseIdentity(raw);
+    sessionNotes.finalizeSession(root, { sessionId, transcriptPath });
+  } catch {
+    /* never break session end */
   }
 
   if (!isGitRepo(root)) {

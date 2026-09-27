@@ -304,6 +304,68 @@ test('recall CLI: --file reads the question from a file; the skill uses it, not 
   assert.match(missing.stderr, /cannot read/);
 });
 
+test('recall CLI: a project\'s .handoff/sessions is searched even with no notesDir configured', () => {
+  const { spawnSync } = require('child_process');
+  const cli = path.join(__dirname, '..', '..', 'memory', 'recall-notes-cli.js');
+  const sessionNotes = require(path.join(__dirname, '..', '..', 'memory', 'session-notes.js'));
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-sessroot-'));
+  const emptyXdg = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-noxdg-'));
+  const noConfigEnv = { ...process.env, HANDOFF_NOTES_DIR: '', XDG_CONFIG_HOME: emptyXdg, HANDOFF_NOTES_CACHE: cache };
+
+  const sdir = sessionNotes.sessionsDir(project);
+  fs.mkdirSync(sdir, { recursive: true });
+  fs.writeFileSync(path.join(sdir, '2026-09-20-mods-port.md'), [
+    '---',
+    'name: mods-port',
+    'session_id: aaaa1111-x',
+    'date: 2026-09-20',
+    '---',
+    '',
+    '# mods-port',
+    '',
+    '- [14:02] Deploys go through the deploy script on the server; the workstation only builds.',
+    '',
+  ].join('\n'));
+  // A lexical index scored against a corpus of one note treats every token
+  // of that note as a corpus-wide "stopword" (df/n == 1) and matches
+  // nothing; a second, unrelated session file gives the scorer something
+  // to discriminate against, the same reason makeTree() above ships two.
+  fs.writeFileSync(path.join(sdir, '2026-09-21-unrelated.md'), [
+    '---',
+    'name: unrelated',
+    'session_id: bbbb2222-y',
+    'date: 2026-09-21',
+    '---',
+    '',
+    '# unrelated',
+    '',
+    '- [09:00] renamed the config loader module for clarity, no behavior change.',
+    '',
+  ].join('\n'));
+
+  const r = spawnSync(process.execPath, [cli, 'where does the deploy script run?'], {
+    cwd: project,
+    encoding: 'utf8',
+    env: noConfigEnv,
+  });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /\.handoff\/sessions\/2026-09-20-mods-port\.md:\d+/);
+  assert.match(r.stdout, /from sessions/);
+
+  const noSessionsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-nosessions-'));
+  const empty = spawnSync(process.execPath, [cli, 'anything at all'], {
+    cwd: noSessionsDir,
+    encoding: 'utf8',
+    env: noConfigEnv,
+  });
+  assert.strictEqual(empty.status, 2, 'no notesDir and no .handoff/sessions -> the configuration error, not a silent 0 hits');
+  assert.match(empty.stderr, /no notes directory/);
+
+  fs.rmSync(project, { recursive: true, force: true });
+  fs.rmSync(emptyXdg, { recursive: true, force: true });
+  fs.rmSync(noSessionsDir, { recursive: true, force: true });
+});
+
 test('a silent prompt never loads crypto (it costs ~3 ms per process)', () => {
   const { spawnSync } = require('child_process');
   const mod = path.join(__dirname, '..', '..', 'memory', 'notes-index.js');
@@ -318,17 +380,20 @@ test('a silent prompt never loads crypto (it costs ~3 ms per process)', () => {
   assert.strictEqual(r.stdout, 'false', r.stderr);
 });
 
+// The cache filename is keyed on the resolved tree path (notes.cacheFile),
+// so a test must compute `cf` after both the tree and the cache dir exist.
 function freshCache() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-notes-cache-'));
   process.env.HANDOFF_NOTES_CACHE = dir;
-  return path.join(dir, 'notes-index.json');
+  return dir;
 }
 
 test('the index reads at most 64 KB of a note and 8 MB in all', () => {
   const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-bytes-'));
   const filler = 'ordinary filler words that repeat across the page\n'.repeat(2000); // ~100 KB
   fs.writeFileSync(path.join(tree, 'big.md'), '# big\nearlytoken sits near the top\n' + filler + 'latetoken sits past the cap\n');
-  const cf = freshCache();
+  freshCache();
+  const cf = notes.cacheFile(tree);
   const index = withStderr(() => notes.loadIndex(tree)).value;
   const tokens = new Set(index.notes[0].bodyLines.flatMap((b) => b.tokens));
   assert.ok(tokens.has('earlytoken'));
@@ -345,7 +410,8 @@ test('the index reads at most 64 KB of a note and 8 MB in all', () => {
 test('the deadline also stops the stamp and the build, and a time-capped index is never cached', () => {
   const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-late-'));
   for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(tree, `n${i}.md`), `# n${i}\nbody line number ${i}\n`);
-  const cf = freshCache();
+  freshCache();
+  const cf = notes.cacheFile(tree);
   // The clock stands still through the walk (one read per directory and
   // entry, ~42 here) and jumps past the deadline after that.
   let calls = 0;
@@ -361,7 +427,8 @@ test('the deadline also stops the stamp and the build, and a time-capped index i
 test('the cache is neither written nor parsed over 4 MB', () => {
   const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-bigcache-'));
   for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(tree, `n${i}.md`), `# n${i}\nbody line number ${i} with some words\n`);
-  const cf = freshCache();
+  freshCache();
+  const cf = notes.cacheFile(tree);
   notes.loadIndex(tree, { limits: { maxCacheBytes: 100 } });
   assert.ok(!fs.existsSync(cf), 'an index over the cache cap is not written');
   notes.loadIndex(tree);
@@ -373,6 +440,31 @@ test('the cache is neither written nor parsed over 4 MB', () => {
   const capped = notes.loadIndex(tree, { limits: { maxCacheBytes: 3000 } });
   assert.notStrictEqual(capped.builtAt, 'from-cache', 'a cache file over the cap is not parsed');
   fs.rmSync(tree, { recursive: true, force: true });
+});
+
+test('two different trees indexed against the same cache dir get separate cache files and never evict each other', () => {
+  const treeA = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cachekey-a-'));
+  const treeB = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cachekey-b-'));
+  fs.writeFileSync(path.join(treeA, 'a.md'), '# a\nnote about tree a\n');
+  fs.writeFileSync(path.join(treeB, 'b.md'), '# b\nnote about tree b\n');
+  freshCache();
+  const cfA = notes.cacheFile(treeA);
+  const cfB = notes.cacheFile(treeB);
+  assert.notStrictEqual(cfA, cfB, 'each tree gets its own cache filename');
+
+  const a1 = notes.loadIndex(treeA);
+  const b1 = notes.loadIndex(treeB);
+  assert.ok(fs.existsSync(cfA) && fs.existsSync(cfB), 'both cache files are written');
+  // Reload both from cache (no filesystem change) — neither call may have
+  // evicted the other's entry.
+  const a2 = notes.loadIndex(treeA);
+  const b2 = notes.loadIndex(treeB);
+  assert.strictEqual(a2.stamp, a1.stamp);
+  assert.strictEqual(b2.stamp, b1.stamp);
+  assert.strictEqual(a2.notes[0].path, 'a.md');
+  assert.strictEqual(b2.notes[0].path, 'b.md');
+  fs.rmSync(treeA, { recursive: true, force: true });
+  fs.rmSync(treeB, { recursive: true, force: true });
 });
 
 test('an edit that keeps the old mtime (cp -p, rsync -a) still changes the stamp', () => {

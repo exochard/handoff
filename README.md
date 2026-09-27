@@ -383,6 +383,34 @@ an optional local embeddings module is designed but unbuilt),
 as-of recall answers from recorded validity bounds (not reconstruction), and
 the pairwise duplicate scan stays within-project past 500 rows.
 
+### Session identity and notes (3.3)
+
+Each Claude Code session used to get a generic `SessionStart`-written title —
+`project (branch): status` — on every startup, which suppressed Claude Code's
+own auto-naming and left every session in a project carrying the same
+indistinguishable name. 3.3 drops that: this hook no longer sets a session
+title at all, so Claude Code names sessions itself (a user `--name`/`/rename`,
+or its own short auto-title).
+
+In its place, every session gets a small notes file under
+`<project>/.handoff/sessions/<date>-<name>.md` (`memory/session-notes.js`),
+created by `SessionStart` and finalized by `SessionEnd`: renamed from its
+initial `<date>-<id8>.md` to a slugged, human-readable name once the session
+has one, or deleted outright if the session never left a single note line.
+`SessionStart` injects a short block naming this session's file and listing
+up to 8 earlier ones (newest first, one-line outcome each), so an agent knows
+where to append `- [HH:MM] note` lines without being told mid-session, and
+can see at a glance what earlier sessions did. This is independent of the
+memory store above — it works with `HANDOFF_MEMORY=off` and on a project
+that has never used the store at all.
+
+`/handoff-recall` and the prompt router both search `.handoff/sessions/`
+alongside the configured `notesDir`, merged by score — a project's own
+session history is searchable with no notes vault configured. `/handoff`'s
+Session Log now links each entry to its session file instead of carrying the
+narrative inline, so `HANDOFF.md` can shrink to current state; the history
+lives in the session files.
+
 ## Testing and benchmarking
 
 Zero runtime dependencies — the whole plugin is plain Node built-ins (`fs`, `path`,

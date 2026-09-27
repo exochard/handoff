@@ -34,15 +34,24 @@
  *      that exact string to decide whether to give a condensed recap,
  *      surface only the withheld sections, or fall back to a full
  *      re-briefing. See lib/format.js for the marker constants.
- *   5. Session naming + file watch: the emitted JSON also carries
- *      hookSpecificOutput.sessionTitle (project + branch + status; only on
- *      startup/resume/fork, never over a user-set session_title) and
- *      hookSpecificOutput.watchPaths ([HANDOFF.md] while it exists), per
- *      the current hooks reference; older clients ignore both.
+ *   5. File watch: the emitted JSON carries hookSpecificOutput.watchPaths
+ *      ([HANDOFF.md] while it exists), per the current hooks reference;
+ *      older clients ignore it. This hook does not set sessionTitle —
+ *      Claude Code names sessions itself (a user --name/rename, or its own
+ *      short auto-title); a prior version overwrote that on every startup
+ *      with a generic "project (branch): status" title, which suppressed
+ *      the auto-title entirely and left every session in a project with
+ *      the same indistinguishable name.
  *   6. Savings signal: real injected-chars vs. real on-disk file size.
  *   7. Memory tier: auto-recall from the shared memory store (lib/memory-
  *      inject.js) as a ceiling-trimmable section with provenance labels;
  *      skipped silently on first run or HANDOFF_MEMORY=off.
+ *   8. Session notes: every run ensures this session has a notes file under
+ *      `.handoff/sessions/` (memory/session-notes.js) and injects a short
+ *      block naming it plus up to 8 earlier sessions, so a later session
+ *      can find what this one did. Independent of HANDOFF.md and of the
+ *      memory store — it only needs `session_id` on stdin, which Claude
+ *      Code always sends.
  *
  * On frontmatter parse failure (legacy pre-v2 HANDOFF.md, or a corrupted
  * file), falls back to injecting the raw file, cut to the injection
@@ -69,6 +78,7 @@ const {
   formatSavingsLine,
 } = require('./lib/format.js');
 const memoryInject = require('./lib/memory-inject.js');
+const sessionNotes = require(path.join(__dirname, '..', '..', 'memory', 'session-notes.js'));
 
 const DEFAULT_BODY_THRESHOLD = 6000;
 // Hard ceiling on the whole injected payload. The per-section caps below bound
@@ -142,32 +152,10 @@ function emit(additionalContext) {
     hookEventName: 'SessionStart',
     additionalContext,
   };
-  // sessionTitle / watchPaths are SessionStart hookSpecificOutput fields per
-  // the hooks reference; older clients ignore unknown fields.
-  if (sessionExtras.sessionTitle) hookSpecificOutput.sessionTitle = sessionExtras.sessionTitle;
+  // watchPaths is a SessionStart hookSpecificOutput field per the hooks
+  // reference; older clients ignore unknown fields.
   if (sessionExtras.watchPaths) hookSpecificOutput.watchPaths = sessionExtras.watchPaths;
   process.stdout.write(JSON.stringify({ hookSpecificOutput }));
-}
-
-// SessionTitle applies on exactly these sources per the hooks reference;
-// Claude Code ignores it on "clear" and "compact".
-const TITLE_SOURCES = new Set(['startup', 'resume', 'fork']);
-const SESSION_TITLE_MAX_CHARS = 60;
-
-function buildSessionTitle(source, presetTitle, root, digest) {
-  if (!TITLE_SOURCES.has(source)) return null;
-  // Never overwrite a title the user set explicitly (--name / /rename).
-  if (typeof presetTitle === 'string' && presetTitle.trim().length > 0) return null;
-  const fromDigest = digest && typeof digest === 'object' ? digest : {};
-  const project = String(fromDigest.project || '').trim() || path.basename(root);
-  const branch = String(fromDigest.branch || '').trim();
-  const status = String(fromDigest.status || '').trim();
-  let title = branch ? `${project} (${branch})` : project;
-  if (status) title += `: ${status}`;
-  if (title.length > SESSION_TITLE_MAX_CHARS) {
-    title = title.slice(0, SESSION_TITLE_MAX_CHARS - 3) + '...';
-  }
-  return title;
 }
 
 // Set at most once per run (first install of the post-commit staleness hook
@@ -334,11 +322,70 @@ function fitToCeiling(sectionTexts, ceiling, overhead) {
   return parts;
 }
 
+const SESSIONS_BLOCK_MAX_CHARS = 1200;
+const SESSIONS_BLOCK_MAX_EARLIER = 8;
+
+/**
+ * `## Session notes` — this session's file plus up to
+ * SESSIONS_BLOCK_MAX_EARLIER earlier sessions (newest first), each cut to
+ * one line. Kept under SESSIONS_BLOCK_MAX_CHARS by stopping additions once
+ * the next line would cross it, never by truncating a line mid-way.
+ */
+function formatSessionsBlock(relFile, earlier) {
+  const lines = [
+    '## Session notes',
+    `This session: ${relFile} (append \`- [HH:MM] note\` lines).`,
+    'Write a note when you settle a decision and its reason, when an approach fails, ' +
+      'when you measure something (numbers), when a fact took digging (a path, a ' +
+      'command, an API quirk), or when you leave a thread open. Skip what git, the ' +
+      'code or CLAUDE.md already record.',
+  ];
+  if (earlier.length > 0) {
+    lines.push('Earlier sessions (newest first; search them with /handoff-recall <words>):');
+    for (const s of earlier.slice(0, SESSIONS_BLOCK_MAX_EARLIER)) {
+      const label = s.name || path.basename(s.file, '.md');
+      const outcome = String(s.outcome || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+      const line = `- ${s.date} ${label}: ${outcome}`;
+      if (lines.concat([line]).join('\n').length > SESSIONS_BLOCK_MAX_CHARS) break;
+      lines.push(line);
+    }
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Ensures this session's notes file exists and builds its injection block.
+ * Independent of HANDOFF.md and of the memory store — only needs a
+ * session_id, which every real SessionStart call carries. Returns null
+ * (never throws) when there is no session_id to key on, or anything about
+ * the session-notes file goes wrong; callers fall back to injecting
+ * nothing extra in that case.
+ */
+function buildSessionsBlock(root, { sessionId, transcriptPath } = {}) {
+  if (!sessionId) return null;
+  try {
+    // Only a project gets a notes directory: a git repo, or a directory
+    // handoff already uses. A session started in $HOME or /tmp leaves none.
+    const inRepo = isGitRepo(root);
+    if (!inRepo && !fs.existsSync(path.join(root, '.handoff')) && !fs.existsSync(handoffPath(root))) return null;
+    const branch = inRepo ? currentBranch(root) : null;
+    const relFile = sessionNotes.ensureSessionFile(root, { sessionId, transcriptPath, branch });
+    if (!relFile) return null;
+    const earlier = sessionNotes
+      .listSessions(root, { limit: SESSIONS_BLOCK_MAX_EARLIER + 1 })
+      .filter((s) => s.file !== relFile);
+    return formatSessionsBlock(relFile, earlier);
+  } catch {
+    return null;
+  }
+}
+
 function main() {
   const raw = readStdin();
   let cwd = process.cwd();
   let source = null;
-  let presetSessionTitle = null;
+  let sessionId = null;
+  let transcriptPath = null;
   try {
     const input = JSON.parse(raw);
     if (input && typeof input.cwd === 'string' && input.cwd.length > 0) {
@@ -348,8 +395,11 @@ function main() {
       source = input.source;
     }
     // "fork" behaves like "startup"; before v2.1.214 forked sessions reported "resume".
-    if (input && typeof input.session_title === 'string') {
-      presetSessionTitle = input.session_title;
+    if (input && typeof input.session_id === 'string' && input.session_id.length > 0) {
+      sessionId = input.session_id;
+    }
+    if (input && typeof input.transcript_path === 'string' && input.transcript_path.length > 0) {
+      transcriptPath = input.transcript_path;
     }
   } catch {
     // stdin not JSON or empty — fall back to process.cwd(), source stays null
@@ -365,6 +415,12 @@ function main() {
     // (unlike the checkpoint hooks, which are plain fire-and-forget stdout).
     process.exit(0);
   }
+
+  // Session identity/notes: on every source, independent of HANDOFF.md and
+  // of the memory store below. null when there is no session_id (a hand-
+  // built stdin payload in a test, or an older client) — every other path
+  // in this file treats a null sessionsBlock as "nothing extra to inject".
+  const sessionsBlock = buildSessionsBlock(root, { sessionId, transcriptPath });
 
   try {
     const hookResult = ensurePostCommitHook(root, path.join(__dirname, 'post-commit-staleness.js'));
@@ -399,10 +455,11 @@ function main() {
             'stretch against it:',
           formatCompactCheckpointBlock(checkpoint),
         ];
+        if (sessionsBlock) sections.push('', sessionsBlock);
         finish(sections.join('\n'));
       }
     }
-    finish();
+    finish(sessionsBlock || undefined);
   }
 
   sessionExtras.watchPaths = [path.resolve(filePath)];
@@ -411,11 +468,11 @@ function main() {
   try {
     content = fs.readFileSync(filePath, 'utf8');
   } catch {
-    finish();
+    finish(sessionsBlock || undefined);
   }
 
   if (!content || !content.trim()) {
-    finish();
+    finish(sessionsBlock || undefined);
   }
 
   const onDiskChars = content.length;
@@ -423,8 +480,6 @@ function main() {
 
   // --- Legacy fallback: no/invalid frontmatter, raw file under the ceiling ---
   if (!ok) {
-    // No digest to title from — project name only, from the directory.
-    sessionExtras.sessionTitle = buildSessionTitle(source, presetSessionTitle, root, null);
     // A per-run token on both fence lines: the file cannot guess it, so a
     // line in the file that looks like the closing fence closes nothing.
     const token = require('crypto').randomBytes(6).toString('hex');
@@ -451,6 +506,7 @@ function main() {
       ? content.slice(0, Math.max(0, room - legacyNote.length)) + legacyNote
       : content;
     const sections = legacySections(legacyBody);
+    if (sessionsBlock) sections.push('', sessionsBlock);
     const withoutSavings = sections.join('\n');
     sections.push('');
     sections.push(formatSavingsLine(withoutSavings.length, onDiskChars));
@@ -459,7 +515,6 @@ function main() {
 
   // --- v2 digest path ---
   const digest = data || {};
-  sessionExtras.sessionTitle = buildSessionTitle(source, presetSessionTitle, root, digest);
   const bodySections = [];
 
   bodySections.push(formatDigestBlock(digest));
@@ -504,7 +559,11 @@ function main() {
   // Memory tier: auto-recall from the shared store as a real, ceiling-
   // trimmable section (heading in TRIM_PRIORITY). First-run and
   // HANDOFF_MEMORY=off skip silently; never throws into session start.
-  memoryInject.attachMemoryTier({ sectionTexts, bodySections, root, digest });
+  // The session-notes block below carries its own, more specific version
+  // of the "keep notes" instruction, so it replaces memoryInject's generic
+  // NOTES_CONVENTION_LINE whenever it was built successfully.
+  memoryInject.attachMemoryTier({ sectionTexts, bodySections, root, digest, suppressNotesLine: Boolean(sessionsBlock) });
+  if (sessionsBlock) bodySections.push(sessionsBlock);
 
   const marker = withheld.length > 0 ? MARKER_PARTIAL : MARKER_FULL;
   const token = require('crypto').randomBytes(6).toString('hex');

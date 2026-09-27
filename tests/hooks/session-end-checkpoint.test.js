@@ -114,6 +114,69 @@ test('stale/nonexistent cwd: skipped with a diagnostic, no crash, no checkpoint 
   assert.strictEqual(fs.existsSync(path.join(realDir, '.handoff')), false);
 });
 
+// --- session notes: finalizeSession runs at SessionEnd (memory/session-notes.js) ---
+
+function runWithIdentity(dir, { sessionId, transcriptPath } = {}) {
+  const input = JSON.stringify({
+    cwd: dir,
+    ...(sessionId !== undefined ? { session_id: sessionId } : {}),
+    ...(transcriptPath !== undefined ? { transcript_path: transcriptPath } : {}),
+  });
+  return spawnSync('node', [SESSION_END_SCRIPT], {
+    cwd: dir,
+    input,
+    encoding: 'utf8',
+    timeout: 10000,
+    env: { ...process.env, HANDOFF_MEMORY: 'off' },
+  });
+}
+
+test('session notes: a session with no note line is deleted at SessionEnd, even without a git repo', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  const sessionNotes = require(path.join(__dirname, '..', '..', 'memory', 'session-notes.js'));
+  const rel = sessionNotes.ensureSessionFile(dir, { sessionId: 'aaaa1111', now: '2026-09-27T10:00:00Z' });
+  assert.ok(fs.existsSync(path.join(dir, rel)));
+
+  const result = runWithIdentity(dir, { sessionId: 'aaaa1111' });
+  assert.strictEqual(result.status, 0);
+  assert.strictEqual(fs.existsSync(path.join(dir, rel)), false, 'an empty session file is cleaned up');
+  // .handoff/sessions/ itself pre-exists from the test's own setup above;
+  // the claim is that the CHECKPOINT side stays a true no-op for a non-git
+  // project, same as every other non-git test in this file.
+  assert.strictEqual(fs.existsSync(path.join(dir, '.handoff', 'checkpoint.json')), false);
+});
+
+test('session notes: a session with a note line is renamed to its slug at SessionEnd', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+
+  const sessionNotes = require(path.join(__dirname, '..', '..', 'memory', 'session-notes.js'));
+  const t = path.join(dir, 'transcript.jsonl');
+  fs.writeFileSync(t, JSON.stringify({ type: 'custom-title', customTitle: 'mods-port', sessionId: 'aaaa1111' }) + '\n', 'utf8');
+  const rel = sessionNotes.ensureSessionFile(dir, { sessionId: 'aaaa1111', transcriptPath: t, now: '2026-09-27T10:00:00Z' });
+  fs.appendFileSync(path.join(dir, rel), '- [14:02] fixed the loader\n');
+
+  const result = runWithIdentity(dir, { sessionId: 'aaaa1111', transcriptPath: t });
+  assert.strictEqual(result.status, 0);
+  assert.strictEqual(fs.existsSync(path.join(dir, rel)), false, 'the id-named file is gone');
+  const renamed = path.join(dir, '.handoff', 'sessions', '2026-09-27-mods-port.md');
+  assert.ok(fs.existsSync(renamed), 'renamed to its slug');
+  assert.match(fs.readFileSync(renamed, 'utf8'), /fixed the loader/);
+  // The checkpoint side of this hook still ran normally alongside it.
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, '.handoff', 'checkpoint.json'), 'utf8')).written_by, 'session-end');
+});
+
+test('session notes: no session_id on stdin does not create or touch anything session-notes-related', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  const result = runWithIdentity(dir, {});
+  assert.strictEqual(result.status, 0);
+  assert.strictEqual(fs.existsSync(path.join(dir, '.handoff')), false);
+});
+
 // --- sequencing: latest-wins across the two checkpoint hooks ---
 
 test('latest-wins: pre-compact then session-end -> checkpoint reflects session-end', () => {

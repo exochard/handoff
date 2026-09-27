@@ -237,8 +237,14 @@ function buildMemorySection({ root, digest = {}, budget = null } = {}) {
  * (present and readable), even when nothing matched — the notes habit is
  * worth advertising before the first memory exists. Returns true when the
  * store was active. Never throws.
+ *
+ * `suppressNotesLine`: session-start.js's own session-notes block (since
+ * 3.3, memory/session-notes.js) replaces this line when it was built
+ * successfully — the caller passes true in that case so the two don't both
+ * tell the agent to keep notes, in two different formats, in the same
+ * injection.
  */
-function attachMemoryTier({ sectionTexts, bodySections, root, digest } = {}) {
+function attachMemoryTier({ sectionTexts, bodySections, root, digest, suppressNotesLine = false } = {}) {
   if (!enabled()) return false;
   try {
     const { store, reason } = openExistingStore();
@@ -256,7 +262,7 @@ function attachMemoryTier({ sectionTexts, bodySections, root, digest } = {}) {
       const note = skipNote('recall', built.reason);
       if (note) bodySections.push(note);
     }
-    bodySections.push(NOTES_CONVENTION_LINE);
+    if (!suppressNotesLine) bodySections.push(NOTES_CONVENTION_LINE);
     return true;
   } catch {
     return false;

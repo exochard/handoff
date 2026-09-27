@@ -143,11 +143,17 @@ bullets with `grep -c`/`awk` and put that number in `blockers_count`. Mechanical
 what's actually there, not a judgment call — recount after editing, don't trust a number
 carried over from earlier in the turn.
 
-**Session Log entries: one line, two only if truly necessary** — same terseness rule as
-"What NOT to Retry"/"Decisions Made." What was done/decided/fixed, in one clause, no
+**Session Log entries: one line, pointing at that session's notes file.** Since 3.3
+every Claude Code session gets its own file under `.handoff/sessions/` (the
+`SessionStart` hook creates it and injects a "Session notes" block naming it). Append
+`- [YYYY-MM-DD] — [one-line outcome] (.handoff/sessions/<file>)` — one clause, no
 momentum or urgency framing ("pushed back hard," "agreed to X after much
-back-and-forth"). A future `/handoff-resume` reads this back as history; a one-line factual
-entry costs less to write and to inject than a paragraph, and reads just as clearly.
+back-and-forth"); the session file itself holds the timestamped detail, so this line is a
+pointer plus a headline, not a second copy. Also write (or refresh) that same one-line
+outcome as the `outcome:` frontmatter field in the session file, so `/handoff-recall` and
+a later session's injected "earlier sessions" list both see it without opening the file.
+If this session has no notes file (an older client, or the convention wasn't in play
+yet), fall back to a plain one-line entry as before.
 
 **Session Log pruning**: after appending this session's entry, count the total entries.
 If there are more than 10, delete all but the most recent 10 (oldest first) — not moved
@@ -155,9 +161,12 @@ anywhere, genuinely gone. Leave a pointer line immediately above the remaining e
 `[N earlier entries removed]`. `SessionStart` injection was already capped at the last 2
 entries regardless (`SESSION_LOG_MAX_ENTRIES` in `hooks/scripts/session-start.js`), so
 entries past the live 10-entry cap were never being read automatically anyway — deleting
-them loses nothing that was actually in use. If a past entry matters enough to survive
-longer, it belongs in `CLAUDE.md`, a commit message, or persistent memory (Step 6), not
-in an ever-growing log file kept "just in case."
+them loses nothing that was actually in use, and loses nothing at all when the entry
+links a session file: the detail is still there under `.handoff/sessions/`, searchable
+with `/handoff-recall`, even once its pointer line is pruned from this file. If a past
+entry matters enough to survive longer than that, it belongs in `CLAUDE.md`, a commit
+message, or persistent memory (Step 6), not in an ever-growing log file kept "just in
+case."
 
 ### Step 5: Show the user a diff summary and confirm (not a full reprint)
 
@@ -248,7 +257,9 @@ with zero memory of this project can understand the objective.]
 
 ## Current State
 
-[What exists right now, in plain terms. Not a diff — a description of reality.]
+[What exists right now, in plain terms — what's true today, not a history of how it got
+that way. Not a diff — a description of reality. The story of how it got here lives in
+the Session Log's linked `.handoff/sessions/` files, not here.]
 
 | Area / File | Status | Notes |
 | --- | --- | --- |
@@ -304,17 +315,20 @@ section that should be reviewed first.]
 ## Session Log
 
 [Chronological, oldest first. Append a new entry at the end each time /handoff runs —
-never delete or reorder prior entries. One line each, two only if truly necessary.]
+never delete or reorder prior entries (except the 10-entry pruning above). One line
+each, linking that session's notes file when it has one.]
 
-- [YYYY-MM-DD HH:MM] — [one-line summary of what happened this session]
+- [YYYY-MM-DD] — [one-line outcome] (.handoff/sessions/<file>)
 ```
 
 ---
 
 ## Notes
 
-- One file, one project — do not create dated copies. History lives in the "Session Log"
-  section, not in the filename.
+- One file, one project — do not create dated copies. The Session Log links to where
+  history actually lives now: `.handoff/sessions/<file>` (memory/session-notes.js), one
+  markdown file per Claude Code session, created and named automatically by the
+  `SessionStart`/`SessionEnd` hooks. `/handoff-recall` searches those files too.
 - `HANDOFF.md` and `.handoff/` are always gitignored by this command (see Step 1). They
   are personal/mechanical working state, not documentation for the repo — they can go
   stale, reference abandoned branches, or contain half-formed thinking that isn't meant
