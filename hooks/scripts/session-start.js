@@ -435,7 +435,6 @@ function main() {
   // --- v2 digest path ---
   const digest = data || {};
   sessionExtras.sessionTitle = buildSessionTitle(source, presetSessionTitle, root, digest);
-  const sections = [];
   const bodySections = [];
 
   bodySections.push(formatDigestBlock(digest));
@@ -482,38 +481,30 @@ function main() {
   // HANDOFF_MEMORY=off skip silently; never throws into session start.
   memoryInject.attachMemoryTier({ sectionTexts, bodySections, root, digest });
 
-  // Overhead is everything that is not a section: markers, checkpoint block,
-  // withheld note, savings line. Measured, not estimated.
+  const marker = withheld.length > 0 ? MARKER_PARTIAL : MARKER_FULL;
   const token = require('crypto').randomBytes(6).toString('hex');
   const [openFence, closeFence] = digestFence(token);
-  const framingOverhead = sections.join('\n').length
-    + bodySections.join('\n\n').length
-    + dataFrame(token).length + openFence.length + closeFence.length
-    + 400;
-  const fitted = fitToCeiling(sectionTexts, getMaxInject(), framingOverhead);
-  bodySections.push(fitted.join('\n\n'));
+  const withheldNote = withheld.length > 0 ? formatWithheldSections(withheld, filePath) : null;
+  const assemble = (sectionsText) => {
+    const parts = [marker, dataFrame(token), openFence, [...bodySections, sectionsText].join('\n\n'), closeFence];
+    if (withheldNote) parts.push('', withheldNote);
+    return parts.join('\n');
+  };
 
-  const marker = withheld.length > 0 ? MARKER_PARTIAL : MARKER_FULL;
+  // Overhead is everything that is not a section: marker, framing, fences,
+  // digest, checkpoint block, withheld note (it carries the file path) and
+  // the savings line, measured on the real strings rather than estimated.
+  // The savings line is sized with the ceiling as its injected count; +2
+  // covers a percentage of up to three digits.
+  const ceiling = getMaxInject();
+  const savingsRoom = 2 + formatSavingsLine(ceiling, onDiskChars).length + 2;
+  const framingOverhead = assemble('').length + savingsRoom;
+  const fitted = fitToCeiling(sectionTexts, ceiling, framingOverhead);
+  const text = assemble(fitted.join('\n\n'));
 
-  sections.push(marker);
-  sections.push(dataFrame(token));
-  sections.push(openFence);
-  sections.push(bodySections.join('\n\n'));
-  sections.push(closeFence);
-  if (withheld.length > 0) {
-    sections.push('');
-    sections.push(formatWithheldSections(withheld, filePath));
-  }
-
-  const withoutSavings = sections.join('\n');
-  sections.push('');
-  sections.push(formatSavingsLine(withoutSavings.length, onDiskChars));
-
-  // fitToCeiling works against a measured-but-approximate overhead, because
-  // the savings line is appended after it runs. finish() asserts the
-  // invariant on the finished string: the ceiling is a promise about what
-  // lands in context, so it holds unconditionally.
-  finish(sections.join('\n'));
+  // finish() still asserts the ceiling on the finished string: it is a
+  // promise about what lands in context, so it holds unconditionally.
+  finish(`${text}\n\n${formatSavingsLine(text.length, onDiskChars)}`);
 }
 
 try {

@@ -175,4 +175,28 @@ test('CRLF and BOM files are read as v2 digests, not legacy', () => {
   }
 });
 
+// The withheld note and the savings line carry the file path and are
+// appended after fitting; with a long TMPDIR a fixed slack for them ran
+// out and the backstop cut the closing fence off.
+test('a 200-char project path still fits by measurement, fence intact', () => {
+  const base = path.join(os.tmpdir(), 'handoff-long-');
+  const long = base + 'p'.repeat(Math.max(1, 200 - base.length));
+  fs.mkdirSync(long, { recursive: true });
+  try {
+    const dir = fs.mkdtempSync(path.join(long, 'r-'));
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    fs.writeFileSync(path.join(dir, 'HANDOFF.md'), bloated(), 'utf8');
+    for (const ceiling of ['4000', '2500']) {
+      const context = inject(dir, { HANDOFF_MAX_INJECT_CHARS: ceiling });
+      assert.ok(context.length <= Number(ceiling), `injected ${context.length} chars`);
+      assert.ok(!context.includes('[truncated at the injection ceiling — read HANDOFF.md'), `backstop fired at ${ceiling}`);
+      assert.match(context, /--- end HANDOFF\.md digest \(fence [0-9a-f]+\) ---/);
+      assert.match(context, /Not shown this run/);
+      assert.match(context, /Injected \d+ chars/);
+    }
+  } finally {
+    fs.rmSync(long, { recursive: true, force: true });
+  }
+});
+
 process.exit(failures === 0 ? 0 : 1);
