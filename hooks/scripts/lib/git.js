@@ -82,9 +82,14 @@ function changedFiles(cwd, limit = MAX_CHANGED_FILES_DEFAULT) {
   return truncated;
 }
 
+// commit_sha comes from HANDOFF.md, which the repository supplies. Only a
+// plain hex object name reaches git, and never in option position: a value
+// like `--output=<path>` once made rev-list write a file.
+const SHA_RE = /^[0-9a-f]{4,40}$/;
+
 function commitsAhead(cwd, fromSha) {
-  if (!fromSha) return null;
-  const out = run(cwd, ['rev-list', '--count', `${fromSha}..HEAD`]);
+  if (typeof fromSha !== 'string' || !SHA_RE.test(fromSha)) return null;
+  const out = run(cwd, ['rev-list', '--count', '--end-of-options', `${fromSha}..HEAD`]);
   if (out === null) return null;
   const n = Number(out.trim());
   return Number.isFinite(n) ? n : null;

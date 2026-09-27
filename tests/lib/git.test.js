@@ -158,6 +158,21 @@ test('commitsAhead counts commits between a known sha and HEAD', () => {
   assert.strictEqual(git.commitsAhead(dir, firstSha), 2);
 });
 
+test('commitsAhead never passes a recorded sha to git as an option', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'first');
+  const target = path.join(dir, 'pwned.txt');
+  for (const bad of [`--output=${target}`, '-h', 'HEAD', 'HEAD~0', 'abc', 'g'.repeat(40), 'a'.repeat(41)]) {
+    assert.strictEqual(git.commitsAhead(dir, bad), null, bad);
+  }
+  const written = fs.readdirSync(dir).filter((f) => f.startsWith('pwned'));
+  assert.deepStrictEqual(written, [], 'an option-shaped sha made git write a file');
+  const short = git.currentCommitSha(dir).slice(0, 7);
+  assert.strictEqual(git.commitsAhead(dir, short), 0, 'an abbreviated sha still works');
+});
+
 test('commitsAhead returns null for a sha unreachable from HEAD', () => {
   const dir = createTempGitRepo();
   cleanupDirs.push(dir);
