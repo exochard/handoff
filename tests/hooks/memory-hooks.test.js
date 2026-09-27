@@ -148,6 +148,24 @@ test('SessionStart injects the memory tier with provenance + notes line', () => 
   assert.ok(ctx.length <= 4000, `injection stays under the ceiling (${ctx.length} chars)`);
 });
 
+test('SessionStart notes tier lines are fenced as data', () => {
+  const storeDir = mkdtemp();
+  const notesDir = mkdtemp();
+  fs.writeFileSync(path.join(notesDir, 'zeppelin-dashboard.md'),
+    '---\ndescription: how the zeppelin dashboard ships\n---\n# Zeppelin dashboard\nShip the zeppelin dashboard behind the feature flag first.\n');
+  fs.writeFileSync(path.join(notesDir, 'unrelated.md'), '# Unrelated\nnothing about the project here at all\n');
+  const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
+  seedStore(storeDir, 'demo-app');
+  const ctx = additionalContextOf(runHook(SESSION_START, dir, storeDir, { HANDOFF_NOTES_DIR: notesDir, HANDOFF_NOTES_CACHE: storeDir }));
+  const open = /^<<<notes ([0-9a-f]{12})$/m.exec(ctx);
+  assert.ok(open, ctx);
+  const lines = ctx.split('\n');
+  const start = lines.indexOf(open[0]);
+  const end = lines.indexOf(`>>>notes ${open[1]}`);
+  assert.ok(end > start + 1, 'the fence closes after the note lines');
+  assert.ok(lines.slice(start + 1, end).some((l) => l.includes('zeppelin-dashboard.md:')));
+});
+
 test('SessionStart memory section respects the kill switch and first-run', () => {
   const storeDir = mkdtemp();
   const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');

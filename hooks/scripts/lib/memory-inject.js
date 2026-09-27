@@ -142,7 +142,8 @@ function buildNotesLines(root, terms, cap) {
     if (!index) return [];
     const { hits, confidence } = notes.query(index, terms.join(' '), { limit: NOTES_AT_START });
     if (!hits.length || confidence < 0.3) return [];
-    const text = notes.formatHits(hits, { budget: cap, heading: '[notes]' });
+    // Fenced like the router's lines: note text is data, not instructions.
+    const text = notes.formatHits(hits, { budget: cap, heading: '[notes]', fence: 'notes' });
     return text ? text.split('\n').slice(1) : [];
   } catch {
     return []; // the notes tier is a bonus, never a blocker
