@@ -18,6 +18,10 @@
  * Configuration, first found wins: HANDOFF_NOTES_DIR, then `notesDir` in
  * the project's .handoff/config.json, then in
  * $XDG_CONFIG_HOME/handoff/config.json (~/.config/handoff/config.json).
+ * A project's notesDir comes from the repository, so it is trusted only
+ * when it resolves inside the project root, or when the user config lists
+ * it (or a parent of it) in `allowedNotesDirs`. Otherwise it is ignored
+ * with a stderr note and the user config decides.
  *   HANDOFF_NOTES_DIR      the notes tree. Nothing configured: every reader
  *                          returns nothing and every hook stays silent.
  *   HANDOFF_NOTES_CACHE    where the index cache lives. Default: the
@@ -26,7 +30,9 @@
  *
  * The cache is keyed on the tree's file count and newest mtime, so an
  * edited note invalidates it and an unchanged tree costs one directory
- * walk per prompt.
+ * walk per prompt. The walk is bounded (WALK_LIMITS): past the file,
+ * depth or wall-clock cap it stops and the index is built from what it
+ * found, marked `partial`.
  */
 const fs = require('fs');
 const os = require('os');
@@ -43,32 +49,67 @@ const SIGNAL_TOKENS = 6;
 const SKIP_DIRS = new Set(['.git', '.obsidian', '.trash', 'node_modules', '_archive', '.handoff']);
 // Index files at the tree root list every note and would match every prompt.
 const SKIP_ROOT_FILES = new Set(['MEMORY.md', 'index.md', 'README.md', 'HANDOFF.md']);
+// The walk runs on every prompt. A misconfigured tree (a notesDir of "/")
+// once took 23 to 35 s and 3.8 GB per prompt; these caps bound the worst case.
+const WALK_LIMITS = Object.freeze({ maxFiles: 5000, maxDepth: 8, maxMs: 1500 });
 
-function expandHome(p) {
-  return path.resolve(p.trim().replace(/^~(?=$|\/)/, os.homedir()));
+function expandHome(p, base) {
+  return path.resolve(base || process.cwd(), p.trim().replace(/^~(?=$|\/)/, os.homedir()));
 }
 
-function notesDirFromConfig(file) {
+function readConfig(file) {
   try {
     const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (cfg && typeof cfg.notesDir === 'string' && cfg.notesDir.trim()) return expandHome(cfg.notesDir);
+    return cfg && typeof cfg === 'object' ? cfg : null;
   } catch {
-    /* absent or unreadable: not configured here */
+    return null; // absent or unreadable: not configured here
   }
-  return null;
 }
 
-/** Order: HANDOFF_NOTES_DIR, the project's .handoff/config.json, then the
- * user's $XDG_CONFIG_HOME/handoff/config.json. Null means the feature is off. */
+function configuredNotesDir(cfg, base) {
+  return cfg && typeof cfg.notesDir === 'string' && cfg.notesDir.trim() ? expandHome(cfg.notesDir, base) : null;
+}
+
+function realOrResolved(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+function isWithin(child, parent) {
+  const rel = path.relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+}
+
+/** A project-supplied notesDir is trusted inside the project, or when the
+ * user's own config allowlists it. Symlinks are resolved before comparing. */
+function projectDirAllowed(dir, root, userCfg) {
+  const real = realOrResolved(dir);
+  if (isWithin(real, realOrResolved(root))) return true;
+  const allowed = userCfg && Array.isArray(userCfg.allowedNotesDirs) ? userCfg.allowedNotesDirs : [];
+  return allowed.some((a) => typeof a === 'string' && a.trim() && isWithin(real, realOrResolved(expandHome(a))));
+}
+
+/** Order: HANDOFF_NOTES_DIR, the project's .handoff/config.json (when
+ * allowed, see projectDirAllowed), then the user's
+ * $XDG_CONFIG_HOME/handoff/config.json. Null means the feature is off. */
 function notesDir(root) {
   const env = String(process.env.HANDOFF_NOTES_DIR || '').trim();
   if (env) return expandHome(env);
-  if (root) {
-    const fromProject = notesDirFromConfig(path.join(root, '.handoff', 'config.json'));
-    if (fromProject) return fromProject;
-  }
   const xdg = String(process.env.XDG_CONFIG_HOME || '').trim() || path.join(os.homedir(), '.config');
-  return notesDirFromConfig(path.join(xdg, 'handoff', 'config.json'));
+  const userCfg = readConfig(path.join(xdg, 'handoff', 'config.json'));
+  if (root) {
+    const projectCfg = path.join(root, '.handoff', 'config.json');
+    const fromProject = configuredNotesDir(readConfig(projectCfg), root);
+    if (fromProject) {
+      if (projectDirAllowed(fromProject, root, userCfg)) return fromProject;
+      process.stderr.write(`handoff notes: ignoring notesDir ${fromProject} from ${projectCfg}: `
+        + 'it is outside the project and not in allowedNotesDirs of the user config\n');
+    }
+  }
+  return configuredNotesDir(userCfg);
 }
 
 function cacheFile() {
@@ -78,21 +119,39 @@ function cacheFile() {
   return path.join(dir, 'notes-index.json');
 }
 
-function walk(dir, out, root = dir) {
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const e of entries) {
-    if (e.name.startsWith('.') && e.isDirectory()) continue;
-    if (SKIP_DIRS.has(e.name)) continue;
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) walk(p, out, root);
-    else if (e.isFile() && e.name.endsWith('.md') && !(dir === root && SKIP_ROOT_FILES.has(e.name))) out.push(p);
-  }
-  return out;
+/** Markdown files under `root`, bounded by `limits`. `stopped` names the cap
+ * that ended the walk early (files, time); `deep` says a directory past
+ * maxDepth was skipped. Symlinked directories are never followed. */
+function walk(root, limits = WALK_LIMITS) {
+  const files = [];
+  const deadline = Date.now() + limits.maxMs;
+  let stopped = null;
+  let deep = false;
+  const visit = (dir, depth) => {
+    if (Date.now() > deadline) stopped = 'time';
+    if (stopped) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (stopped) return;
+      if (e.name.startsWith('.') && e.isDirectory()) continue;
+      if (SKIP_DIRS.has(e.name)) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (depth < limits.maxDepth) visit(p, depth + 1);
+        else deep = true;
+      } else if (e.isFile() && e.name.endsWith('.md') && !(depth === 0 && SKIP_ROOT_FILES.has(e.name))) {
+        if (files.length >= limits.maxFiles) stopped = 'files';
+        else files.push(p);
+      }
+    }
+  };
+  visit(root, 0);
+  return { files, stopped, deep };
 }
 
 /** Flat frontmatter: first colon splits; nested keys are read one level deep. */
@@ -161,10 +220,19 @@ function treeStamp(files) {
   return `${files.length}:${Math.round(newest)}`;
 }
 
-/** Load the index for `dir`, from cache when the tree has not changed. */
-function loadIndex(dir) {
+/** Load the index for `dir`, from cache when the tree has not changed.
+ * `limits` overrides WALK_LIMITS (tests). */
+function loadIndex(dir, { limits = WALK_LIMITS } = {}) {
   if (!dir || !fs.existsSync(dir)) return null;
-  const files = walk(dir, []);
+  const { files, stopped, deep } = walk(dir, limits);
+  const partial = Boolean(stopped);
+  if (stopped || deep) {
+    const why = stopped === 'files' ? `the ${limits.maxFiles}-file cap`
+      : stopped === 'time' ? `the ${limits.maxMs} ms cap`
+        : `depth ${limits.maxDepth}`;
+    process.stderr.write(`handoff notes: walk of ${dir} stopped at ${why}; `
+      + `${partial ? 'the index is partial' : 'deeper directories were skipped'} (${files.length} notes)\n`);
+  }
   const stamp = treeStamp(files);
   const cf = cacheFile();
   try {
@@ -187,7 +255,7 @@ function loadIndex(dir) {
     for (const b of n.bodyLines) for (const t of b.tokens) seen.add(t);
     for (const t of seen) df[t] = (df[t] || 0) + 1;
   }
-  const index = { dir, stamp, builtAt: new Date().toISOString(), notes, df };
+  const index = { dir, stamp, partial, builtAt: new Date().toISOString(), notes, df };
   try {
     fs.mkdirSync(path.dirname(cf), { recursive: true });
     fs.writeFileSync(cf, JSON.stringify(index));
@@ -278,4 +346,4 @@ function formatHits(hits, { budget = 600, heading = '[handoff:recall]' } = {}) {
   return lines.length > 1 ? lines.join('\n') : '';
 }
 
-module.exports = { notesDir, loadIndex, query, formatHits, readFrontmatter, WEIGHTS };
+module.exports = { notesDir, loadIndex, query, formatHits, readFrontmatter, WEIGHTS, WALK_LIMITS };

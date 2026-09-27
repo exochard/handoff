@@ -263,6 +263,18 @@ export HANDOFF_NOTES_DIR=~/notes          # or
 echo '{"notesDir": "~/notes"}' > ~/.config/handoff/config.json   # or per project: .handoff/config.json
 ```
 
+A project's `.handoff/config.json` comes with the repository, so its
+`notesDir` is used only when it resolves inside the project, or when the
+user config lists it (or a parent of it) under `allowedNotesDirs`:
+
+```
+{"notesDir": "~/notes", "allowedNotesDirs": ["~/notes", "~/work/shared-notes"]}
+```
+
+The walk that finds the notes stops at 5,000 files, eight directories deep
+or 1.5 seconds, whichever comes first, and indexes what it found; a note on
+stderr says so.
+
 Three things then happen, none of them a model call:
 
 - **Prompt router** (`UserPromptSubmit`): every prompt gets one typed

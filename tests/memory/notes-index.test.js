@@ -73,11 +73,111 @@ test('notesDir: env wins, then .handoff/config.json, then the XDG config, else n
   fs.rmSync(path.join(xdg, 'handoff'), { recursive: true, force: true });
   const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-proj-'));
   fs.mkdirSync(path.join(proj, '.handoff'));
-  fs.writeFileSync(path.join(proj, '.handoff', 'config.json'), JSON.stringify({ notesDir: root }));
-  assert.strictEqual(notes.notesDir(proj), root);
+  fs.mkdirSync(path.join(proj, 'docs'));
+  fs.writeFileSync(path.join(proj, '.handoff', 'config.json'), JSON.stringify({ notesDir: 'docs' }));
+  assert.strictEqual(notes.notesDir(proj), path.join(proj, 'docs'), 'a relative project notesDir resolves against the project root');
   process.env.HANDOFF_NOTES_DIR = '/nonexistent/notes';
   assert.strictEqual(notes.notesDir(proj), path.resolve('/nonexistent/notes'));
   delete process.env.HANDOFF_NOTES_DIR;
+});
+
+function withStderr(fn) {
+  const orig = process.stderr.write;
+  let err = '';
+  process.stderr.write = (chunk) => { err += chunk; return true; };
+  try { return { value: fn(), err }; } finally { process.stderr.write = orig; }
+}
+
+function userConfig(obj) {
+  const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-xdg-'));
+  fs.mkdirSync(path.join(xdg, 'handoff'));
+  if (obj) fs.writeFileSync(path.join(xdg, 'handoff', 'config.json'), JSON.stringify(obj));
+  process.env.XDG_CONFIG_HOME = xdg;
+  return xdg;
+}
+
+function projectWithNotesDir(notesDirValue) {
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-proj-'));
+  fs.mkdirSync(path.join(proj, '.handoff'));
+  fs.writeFileSync(path.join(proj, '.handoff', 'config.json'), JSON.stringify({ notesDir: notesDirValue }));
+  return proj;
+}
+
+test('notesDir: a project config cannot point the walk outside the project (the "/" case)', () => {
+  userConfig(null);
+  const proj = projectWithNotesDir('/');
+  const { value, err } = withStderr(() => notes.notesDir(proj));
+  assert.strictEqual(value, null, 'rejected, and with no user config the feature stays off');
+  assert.match(err, /outside the project/);
+  const escape = projectWithNotesDir('../');
+  assert.strictEqual(withStderr(() => notes.notesDir(escape)).value, null, '.. escapes are rejected too');
+});
+
+test('notesDir: a rejected project notesDir falls back to the user config', () => {
+  userConfig({ notesDir: root });
+  const proj = projectWithNotesDir('/');
+  assert.strictEqual(withStderr(() => notes.notesDir(proj)).value, root);
+});
+
+test('notesDir: a project notesDir outside the project is accepted when the user config allowlists it', () => {
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-elsewhere-'));
+  userConfig({ allowedNotesDirs: [root] });
+  const proj = projectWithNotesDir(root);
+  assert.strictEqual(notes.notesDir(proj), root);
+  const other = projectWithNotesDir(elsewhere);
+  assert.strictEqual(withStderr(() => notes.notesDir(other)).value, null, 'only the listed directories');
+  userConfig({ allowedNotesDirs: 'not-an-array' });
+  assert.strictEqual(withStderr(() => notes.notesDir(proj)).value, null, 'a malformed allowlist allows nothing');
+});
+
+test('notesDir: a symlink inside the project that points outside it is rejected', () => {
+  userConfig(null);
+  const proj = projectWithNotesDir('link');
+  fs.symlinkSync('/', path.join(proj, 'link'));
+  assert.strictEqual(withStderr(() => notes.notesDir(proj)).value, null);
+});
+
+test('the walk is bounded by default: 5,000 files, depth 8, 1.5 s', () => {
+  assert.deepStrictEqual({ ...notes.WALK_LIMITS }, { maxFiles: 5000, maxDepth: 8, maxMs: 1500 });
+  const big = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-big-'));
+  for (let d = 0; d < 11; d++) {
+    fs.mkdirSync(path.join(big, `d${d}`));
+    for (let i = 0; i < 500; i++) fs.writeFileSync(path.join(big, `d${d}`, `n${i}.md`), `# n${i}\\nplain body line ${i}\\n`);
+  }
+  const { value, err } = withStderr(() => notes.loadIndex(big));
+  assert.strictEqual(value.notes.length, 5000, 'stops at the file cap with the partial result');
+  assert.strictEqual(value.partial, true);
+  assert.match(err, /partial/);
+  fs.rmSync(big, { recursive: true, force: true });
+});
+
+test('the walk stops at the depth cap and the wall-clock cap, keeping what it found', () => {
+  const deep = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-deep-'));
+  let d = deep;
+  for (let i = 0; i <= 10; i++) {
+    fs.writeFileSync(path.join(d, `level${i}.md`), `# level ${i}\\nbody line at level ${i}\\n`);
+    d = path.join(d, `sub${i}`);
+    fs.mkdirSync(d);
+  }
+  const depthCapped = withStderr(() => notes.loadIndex(deep, { limits: { maxFiles: 5000, maxDepth: 3, maxMs: 1500 } })).value;
+  assert.deepStrictEqual(depthCapped.notes.map((n) => path.basename(n.path)).sort(), ['level0.md', 'level1.md', 'level2.md', 'level3.md']);
+  const timed = withStderr(() => notes.loadIndex(deep, { limits: { maxFiles: 5000, maxDepth: 8, maxMs: -1 } }));
+  assert.strictEqual(timed.value.partial, true);
+  assert.ok(timed.value.notes.length < 9, `past the deadline the walk stops (${timed.value.notes.length} notes)`);
+  fs.rmSync(deep, { recursive: true, force: true });
+});
+
+test('a partial walk reports on stderr only; stdout stays clean for the hook payload', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cap-'));
+  for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(tree, `n${i}.md`), `# n${i}\\nbody line number ${i}\\n`);
+  const { spawnSync } = require('child_process');
+  const mod = path.join(__dirname, '..', '..', 'memory', 'notes-index.js');
+  const r = spawnSync(process.execPath, ['-e',
+    `const n=require(${JSON.stringify(mod)}); n.loadIndex(${JSON.stringify(tree)}, { limits: { maxFiles: 2, maxDepth: 8, maxMs: 1500 } });`,
+  ], { encoding: 'utf8', env: { ...process.env, HANDOFF_NOTES_CACHE: cache } });
+  assert.strictEqual(r.stdout, '');
+  assert.match(r.stderr, /partial/);
+  fs.rmSync(tree, { recursive: true, force: true });
 });
 
 test('index skips the root index file and archive directories', () => {

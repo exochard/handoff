@@ -176,6 +176,24 @@ test('SessionStart survives a corrupt store (silent by default, note in verbose 
   assert.ok(loud.includes('memory recall skipped'), 'verbose mode names what was withheld and why');
 });
 
+test('SessionStart ignores a project notesDir outside the project (never walks "/")', () => {
+  const storeDir = mkdtemp();
+  const xdg = mkdtemp();
+  const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
+  fs.mkdirSync(path.join(dir, '.handoff'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.handoff', 'config.json'), JSON.stringify({ notesDir: '/' }));
+  seedStore(storeDir, 'demo-app');
+  const started = Date.now();
+  const result = runHook(SESSION_START, dir, storeDir, {
+    XDG_CONFIG_HOME: xdg, HANDOFF_NOTES_DIR: '', HANDOFF_NOTES_CACHE: storeDir,
+  });
+  const elapsed = Date.now() - started;
+  assert.strictEqual(result.status, 0);
+  assert.ok(elapsed < 5000, `session start took ${elapsed} ms`);
+  assert.match(result.stderr, /outside the project/);
+  assert.ok(!additionalContextOf(result).includes('[notes]'));
+});
+
 test('PostCompact re-grounds via JSON additionalContext and still writes the checkpoint', () => {
   const storeDir = mkdtemp();
   const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
