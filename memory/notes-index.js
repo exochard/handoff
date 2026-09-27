@@ -34,7 +34,6 @@
  * depth or wall-clock cap it stops and the index is built from what it
  * found, marked `partial`.
  */
-const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -219,9 +218,14 @@ function treeStamp(files) {
       /* raced away; the count changes next time */
     }
   }
-  // Count and newest mtime miss a rename, which keeps both; the path list does not.
-  const names = crypto.createHash('sha1').update([...files].sort().join('\n')).digest('hex').slice(0, 16);
-  return `${files.length}:${Math.round(newest)}:${names}`;
+  // Count and newest mtime miss a rename, which keeps both; the path list
+  // does not. FNV-1a, not crypto: loading crypto alone costs ~3 ms a prompt.
+  let h = 0x811c9dc5;
+  for (const f of [...files].sort()) {
+    for (let i = 0; i < f.length; i++) h = Math.imul(h ^ f.charCodeAt(i), 0x01000193);
+    h = Math.imul(h ^ 10, 0x01000193);
+  }
+  return `${files.length}:${Math.round(newest)}:${(h >>> 0).toString(16)}`;
 }
 
 /** Load the index for `dir`, from cache when the tree has not changed.
@@ -344,7 +348,7 @@ function query(index, text, { limit = 5 } = {}) {
  * note cannot guess the token to close the block early.
  */
 function formatHits(hits, { budget = 600, heading = '[handoff:recall]', fence = null } = {}) {
-  const token = fence ? crypto.randomBytes(6).toString('hex') : '';
+  const token = fence ? require('crypto').randomBytes(6).toString('hex') : '';
   const open = fence ? `<<<${fence} ${token}` : null;
   const close = fence ? `>>>${fence} ${token}` : null;
   const lines = open ? [heading, open] : [heading];

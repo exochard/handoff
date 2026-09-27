@@ -50,7 +50,6 @@
  * still exits 0 silently — this hook must never break session start.
  */
 
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -399,7 +398,7 @@ function main() {
     sessionExtras.sessionTitle = buildSessionTitle(source, presetSessionTitle, root, null);
     // A per-run token on both fence lines: the file cannot guess it, so a
     // line in the file that looks like the closing fence closes nothing.
-    const token = crypto.randomBytes(6).toString('hex');
+    const token = require('crypto').randomBytes(6).toString('hex');
     const legacySections = (body) => [
       MARKER_LEGACY,
       '',

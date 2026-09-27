@@ -276,6 +276,20 @@ test('recall CLI: the skill quotes the question safely, and "-" reads it from st
   assert.match(r.stdout, /infra\/server-deploy-path\.md:\d+/);
 });
 
+test('a silent prompt never loads crypto (it costs ~3 ms per process)', () => {
+  const { spawnSync } = require('child_process');
+  const mod = path.join(__dirname, '..', '..', 'memory', 'notes-index.js');
+  // A script file, not `node -e`: the -e path loads crypto by itself.
+  const probe = path.join(cache, 'probe.js');
+  fs.writeFileSync(probe, `
+    const n = require(${JSON.stringify(mod)});
+    n.query(n.loadIndex(${JSON.stringify(root)}), 'nothing in these notes matches this');
+    process.stdout.write(String(process.moduleLoadList.includes('NativeModule crypto')));
+  `);
+  const r = spawnSync(process.execPath, [probe], { encoding: 'utf8', env: { ...process.env, HANDOFF_NOTES_CACHE: cache } });
+  assert.strictEqual(r.stdout, 'false', r.stderr);
+});
+
 test('a missing tree yields no index, never an exception', () => {
   assert.strictEqual(notes.loadIndex('/nonexistent/notes/tree'), null);
   assert.strictEqual(notes.loadIndex(null), null);
