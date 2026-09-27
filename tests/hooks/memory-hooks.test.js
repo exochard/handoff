@@ -181,6 +181,31 @@ test('SessionStart memory section respects the kill switch and first-run', () =>
   assert.ok(!fresh.includes('notes.md updated'), 'no notes line without a store');
 });
 
+test('SessionStart recalls from a read-only sqlite store (444 file in a 555 dir)', () => {
+  const { detectBackend } = require(path.join(MEMORY_DIR, 'store.js'));
+  if (detectBackend().name !== 'sqlite') return;
+  const storeDir = mkdtemp();
+  const { openStore } = require(path.join(MEMORY_DIR, 'store.js'));
+  const capture = require(path.join(MEMORY_DIR, 'capture.js'));
+  const store = openStore({ dir: storeDir, backend: 'sqlite' });
+  capture.recordFact(store, {
+    kind: 'decision', project: 'demo-app', subject: 'demo-app zeppelin trap',
+    content: 'never edit legacy.config.js directly', now: '2026-09-10T12:00:00Z',
+  });
+  store.close();
+  const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
+  fs.chmodSync(path.join(storeDir, 'memory.db'), 0o444);
+  fs.chmodSync(storeDir, 0o555);
+  try {
+    const ctx = additionalContextOf(runHook(SESSION_START, dir, storeDir, { HANDOFF_MEMORY_BACKEND: 'sqlite' }));
+    assert.ok(ctx.includes('## Memory') && ctx.includes('zeppelin trap'), 'the memory tier survives a read-only store');
+  } finally {
+    fs.chmodSync(storeDir, 0o755);
+    fs.chmodSync(path.join(storeDir, 'memory.db'), 0o644);
+  }
+  assert.deepStrictEqual(fs.readdirSync(storeDir).sort(), ['memory.db'], 'the read path wrote nothing');
+});
+
 test('SessionStart survives a corrupt store (silent by default, note in verbose only)', () => {
   const storeDir = mkdtemp();
   fs.writeFileSync(path.join(storeDir, 'memory.jsonl'), '{not json\n');

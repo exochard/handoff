@@ -18,6 +18,7 @@
  */
 
 const path = require('path');
+const { pathToFileURL } = require('url');
 const {
   SCHEMA_VERSION,
   migrate,
@@ -41,15 +42,53 @@ const {
 
 const EPISODE_COLS = 'id, project, project_path, branch, started_at, ended_at, goal, outcome, digest, source, notes';
 
-function openSqliteStore(dir, reason) {
+const BUSY_TIMEOUT_MS = 2000;
+
+/**
+ * Writers: a busy timeout, because SessionEnd hooks of parallel sessions
+ * write at once and without one the loser failed with "database is locked"
+ * and lost its episode; WAL so readers do not block the writer. A store
+ * that cannot switch (read-only file or directory) keeps its current mode.
+ *
+ * Readers (SessionStart recall) never write: no pragma, no migration while
+ * the schema is current. A WAL store in a directory nobody can write has no
+ * -shm file and cannot get one, so a plain read-only open fails; no writer
+ * can change it either, so it is opened immutable.
+ */
+function openDatabase(dbFile, readOnly) {
   const { DatabaseSync } = require('node:sqlite');
+  if (!readOnly) {
+    const db = new DatabaseSync(dbFile, { timeout: BUSY_TIMEOUT_MS });
+    try {
+      if (db.prepare('PRAGMA journal_mode').get().journal_mode !== 'wal') db.exec('PRAGMA journal_mode=WAL');
+    } catch {
+      /* read-only store: continue in the current journal mode */
+    }
+    migrate(db);
+    return db;
+  }
+  let db = null;
+  try {
+    db = new DatabaseSync(dbFile, { readOnly: true, timeout: BUSY_TIMEOUT_MS });
+    db.prepare('SELECT 1 FROM schema_meta LIMIT 1').get();
+  } catch {
+    if (db) db.close();
+    const url = pathToFileURL(dbFile);
+    url.searchParams.set('immutable', '1');
+    db = new DatabaseSync(url, { readOnly: true });
+  }
+  const row = db.prepare('SELECT value FROM schema_meta WHERE key = ?').get('schema_version');
+  if (Number(row ? row.value : 0) < SCHEMA_VERSION) {
+    // An older schema needs its migration before reads can rely on it.
+    db.close();
+    return openDatabase(dbFile, false);
+  }
+  return db;
+}
+
+function openSqliteStore(dir, reason, { readOnly = false } = {}) {
   const dbFile = path.join(dir, 'memory.db');
-  // SessionEnd hooks of parallel sessions write at once. Without a busy
-  // timeout the loser failed with "database is locked" and its episode was
-  // lost; WAL keeps readers from blocking the writer.
-  const db = new DatabaseSync(dbFile, { timeout: 2000 });
-  if (db.prepare('PRAGMA journal_mode').get().journal_mode !== 'wal') db.exec('PRAGMA journal_mode=WAL');
-  migrate(db);
+  const db = openDatabase(dbFile, readOnly);
 
   const stmts = {
     nextSeq: db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1 RETURNING value'),

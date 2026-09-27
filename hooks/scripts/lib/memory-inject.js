@@ -57,7 +57,8 @@ function openExistingStore() {
   if (!storeFileExists(dir)) return { store: null, reason: 'first-run (no store yet)' };
   try {
     const { openStore } = require(path.join(__dirname, '..', '..', '..', 'memory', 'store.js'));
-    return { store: openStore({ dir }), reason: null };
+    // Recall only reads: a read-only store must not cost the memory tier.
+    return { store: openStore({ dir, readOnly: true }), reason: null };
   } catch (err) {
     return { store: null, reason: `store unreadable (${String(err && err.message ? err.message : err)})` };
   }

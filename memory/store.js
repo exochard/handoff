@@ -135,6 +135,8 @@ function resolveBackendName(backend) {
   return detectBackend().name;
 }
 
+/** opts: { dir, backend, readOnly }. `readOnly` is for callers that only
+ * read (SessionStart recall): sqlite then opens without writing anything. */
 function openStore(opts = {}) {
   const dir = resolveDir(opts.dir);
   const backendName = resolveBackendName(opts.backend);
@@ -142,7 +144,7 @@ function openStore(opts = {}) {
 
   if (backendName === 'sqlite') {
     const { openSqliteStore } = require('./sqlite-backend.js');
-    return openSqliteStore(dir, detectBackend().reason);
+    return openSqliteStore(dir, detectBackend().reason, { readOnly: Boolean(opts.readOnly) });
   }
   const { openJsonlStore } = require('./jsonl-backend.js');
   return openJsonlStore(dir, detectBackend().reason);
