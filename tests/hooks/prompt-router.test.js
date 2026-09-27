@@ -92,6 +92,23 @@ test('recall lines are framed as data inside a per-run fence', () => {
   assert.ok(!ctxOf().includes(open[1]), 'a fresh token every run');
 });
 
+test('the default threshold is the calibrated 0.8; HANDOFF_ROUTER_THRESHOLD still overrides it', () => {
+  assert.strictEqual(router.DEFAULT_THRESHOLD, 0.8);
+  const fake = (confidence) => ({ confidence }); // an index stub; query is stubbed below
+  const notesIndex = require(path.join(__dirname, '..', '..', 'memory', 'notes-index.js'));
+  const realQuery = notesIndex.query;
+  notesIndex.query = (index) => ({ hits: [{ path: 'a.md', line: 1, score: 1 }], confidence: index.confidence, matched: 3, queryTokens: [] });
+  try {
+    assert.strictEqual(router.decide(fake(0.7), 'x').recall, false, '0.7 no longer fires by default');
+    assert.strictEqual(router.decide(fake(0.8), 'x').recall, true);
+    process.env.HANDOFF_ROUTER_THRESHOLD = '0.55';
+    assert.strictEqual(router.decide(fake(0.7), 'x').recall, true, 'the env override still applies');
+  } finally {
+    delete process.env.HANDOFF_ROUTER_THRESHOLD;
+    notesIndex.query = realQuery;
+  }
+});
+
 test('a prompt the notes do not cover injects nothing and still logs the decision', () => {
   const before = fs.existsSync(path.join(storeDir, 'router-log.jsonl')) ? fs.readFileSync(path.join(storeDir, 'router-log.jsonl'), 'utf8').split('\n').filter(Boolean).length : 0;
   const out = run({ prompt: 'please rename the parser variable and rerun the unit suite for me', session_id: 's1', cwd: os.tmpdir() });

@@ -42,7 +42,10 @@ const notes = require('./notes-index.js');
 // variants scored 0.61 to 0.66 and pulled the same three unrelated notes
 // every time (5 of 14 noise recalls in a scored week).
 const MIN_PROMPT_LEN = 30;
-const DEFAULT_THRESHOLD = 0.55; // share of the prompt's idf weight the top note must cover
+// Share of the prompt's idf weight the top note must cover. At 0.55, 2 of 16
+// scorable recalls in a week of router-log.jsonl carried a note the session
+// used; 0.8 is the calibrated value (CHANGELOG 3.2.0).
+const DEFAULT_THRESHOLD = 0.8;
 const MIN_MATCHED = 2; // distinct prompt tokens the top note must contain
 const DEFAULT_BUDGET = 600; // characters injected at most
 const DEFAULT_LIMIT = 3;

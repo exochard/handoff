@@ -282,12 +282,13 @@ Three things then happen, none of them a model call:
   decision, `{recall, confidence, matched, notes}`, from a lexical index
   built once and cached (47 ms to build for 328 notes, 11 ms cached).
   Confidence is the share of the prompt's six rarest tokens the top note
-  covers; corpus stopwords never count. Over the threshold (0.55), at most
+  covers; corpus stopwords never count. Over the threshold (0.8), at most
   600 characters of the notes' own lines are injected, each ending in
   `path:line · date`. Under it, nothing. Prompts shorter than 30 characters
   are skipped without a decision: they carry too few distinct tokens for the
-  score to mean anything. Calibrated on 77 real prompts: it fires on 6% of
-  them, about 310 characters per session. Every decision is logged to
+  score to mean anything. At the first threshold, 0.55, a week of the
+  router log showed 2 of 16 scorable recalls carrying a note the session
+  used, so the default is now 0.8. Every decision is logged to
   `router-log.jsonl` so precision can be measured against what the session
   then read. `HANDOFF_ROUTER=off`, `HANDOFF_ROUTER_THRESHOLD`,
   `HANDOFF_ROUTER_BUDGET` tune or silence it.
