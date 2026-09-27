@@ -12,7 +12,7 @@
       "name": "handoff",
       "source": "./",
       "description": "Push-based, mechanical-first session continuity: argument-steered, section-aware HANDOFF.md digests auto-injected at session start, automatic git-state checkpoints, and drift detection across Claude Code sessions.",
-      "version": "3.2.1",
+      "version": "3.3.0",
       "license": "MIT",
       "keywords": [
         "handoff",

@@ -2,6 +2,30 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.3.0 — 2026-09-27
+
+### Added
+
+- **Per-session notes.** Each session in a project gets
+  `.handoff/sessions/<date>-<name>.md`. SessionStart names the file, says
+  when a note is worth writing, and lists up to eight earlier sessions with
+  their outcome. SessionEnd renames the file to the session's name, or
+  deletes it when it holds neither a note nor an outcome.
+- **`/handoff-recall` searches session notes** as well as the configured
+  notes tree, and works when no tree is configured.
+
+### Changed
+
+- **Claude Code names sessions again.** SessionStart no longer sets a
+  generic `project (branch): status` title, which had suppressed Claude
+  Code's own short names.
+- **The `/handoff` skill links each Session Log line** to its session file.
+
+### Fixed
+
+- **notes-index keys its cache per directory,** so indexing two trees in
+  one process no longer evicts each other's cache.
+
 ## handoff 3.2.1 — 2026-09-27
 
 ### Fixed
