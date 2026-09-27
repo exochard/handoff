@@ -129,20 +129,6 @@ test('a frontmatter block with a blank line but no keys parses ok with empty dat
   assert.strictEqual(body, 'body content');
 });
 
-test('an immediately-closed block (--- directly followed by --- on the next line, no gap) safely falls back to ok:false rather than throwing', () => {
-  // Edge case in the closingIndex search (indexOf('\n---', 4)): with zero
-  // content between the two delimiters, the closing "---" has no room for
-  // a preceding \n at or after index 4, so it isn't found. This degrades
-  // safely to the legacy-fallback path (never throws) rather than parsing
-  // an empty digest — acceptable per the "never throws" contract, so this
-  // test pins the actual (safe) behavior rather than an ideal one.
-  const raw = ['---', '---', 'body content'].join('\n');
-  const { ok, data, body } = parseFrontmatter(raw);
-  assert.strictEqual(ok, false);
-  assert.strictEqual(data, null);
-  assert.strictEqual(body, raw);
-});
-
 test('folded and literal block scalars are read as their text, not their marker', () => {
   const raw = [
     '---',
@@ -163,6 +149,33 @@ test('folded and literal block scalars are read as their text, not their marker'
   assert.strictEqual(data.goal, 'Voice landed and deployed; lanes 9 to 12 landed 80 commits, verified by the whole suite.');
   assert.strictEqual(data.next_step, 'Owner: read the bench.\nAgent: run the container walk.');
   assert.strictEqual(data.blockers_count, 2);
+});
+
+test('CRLF line endings parse like LF', () => {
+  const raw = '---\r\nschema_version: 1\r\nproject: demo\r\nnext_step: ship it\r\n---\r\n# Body\r\n';
+  const { ok, data, body } = parseFrontmatter(raw);
+  assert.strictEqual(ok, true);
+  assert.strictEqual(data.project, 'demo');
+  assert.strictEqual(data.next_step, 'ship it');
+  assert.strictEqual(body, '# Body\r\n');
+});
+
+test('a leading byte-order mark is ignored', () => {
+  const { ok, data } = parseFrontmatter('﻿---\nproject: demo\n---\nbody\n');
+  assert.strictEqual(ok, true);
+  assert.strictEqual(data.project, 'demo');
+});
+
+test('an empty frontmatter block is still a frontmatter block', () => {
+  const { ok, data, body } = parseFrontmatter('---\n---\n# Body\n');
+  assert.strictEqual(ok, true);
+  assert.deepStrictEqual(data, {});
+  assert.strictEqual(body, '# Body\n');
+});
+
+test('the closing delimiter must be a line of its own', () => {
+  const { ok } = parseFrontmatter('---\nproject: demo\n----- not a delimiter\n');
+  assert.strictEqual(ok, false);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

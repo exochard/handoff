@@ -9,6 +9,9 @@
  * so a full YAML parser would be unnecessary complexity for what this needs.
  *
  * The flat-format contract, pinned by tests/lib/frontmatter.test.js:
+ *   - the block opens on the first line and closes at the next line that is
+ *     exactly '---'; LF or CRLF endings and a leading BOM are accepted, and
+ *     an empty block is a valid (empty) digest.
  *   - one key per line; the key/value separator is the FIRST ':' on the
  *     line. Everything after that first colon is the value, verbatim minus
  *     surrounding whitespace — so unquoted values may freely contain
@@ -39,23 +42,25 @@ function stripQuotes(value) {
 }
 
 function parseFrontmatter(raw) {
-  if (typeof raw !== 'string' || !raw.startsWith('---\n')) {
-    return { ok: false, data: null, body: raw };
-  }
+  if (typeof raw !== 'string') return { ok: false, data: null, body: raw };
+  // A byte-order mark or CRLF line endings (an editor's choice, not the
+  // writer's) must not demote the file to the legacy path.
+  const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+  const open = /^---[ \t]*\r?\n/.exec(text);
+  if (!open) return { ok: false, data: null, body: raw };
 
-  const closingIndex = raw.indexOf('\n---', 4);
-  if (closingIndex === -1) {
+  const rest = text.slice(open[0].length);
+  const close = /^---[ \t]*\r?$/m.exec(rest);
+  if (!close) {
     // Unterminated block — treat the whole thing as unparseable rather
     // than guessing.
     return { ok: false, data: null, body: raw };
   }
 
-  const block = raw.slice(4, closingIndex);
-  // The closing delimiter line itself may be "---" or "---\r"; skip past
-  // its newline (or end of string) to find where the body starts.
-  let bodyStart = raw.indexOf('\n', closingIndex + 1);
-  bodyStart = bodyStart === -1 ? raw.length : bodyStart + 1;
-  const body = raw.slice(bodyStart);
+  const block = rest.slice(0, close.index);
+  let bodyStart = close.index + close[0].length;
+  if (rest[bodyStart] === '\n') bodyStart += 1;
+  const body = rest.slice(bodyStart);
 
   const data = {};
   const lines = block.split('\n').map((l) => l.replace(/\r$/, ''));

@@ -45,8 +45,8 @@
  *      skipped silently on first run or HANDOFF_MEMORY=off.
  *
  * On frontmatter parse failure (legacy pre-v2 HANDOFF.md, or a corrupted
- * file), falls back to v1-style full-file injection with an upgrade note
- * instead of erroring. Every branch is wrapped so any unexpected error
+ * file), falls back to injecting the raw file, cut to the injection
+ * ceiling, with an upgrade note instead of erroring. Every branch is wrapped so any unexpected error
  * still exits 0 silently — this hook must never break session start.
  */
 
@@ -77,10 +77,7 @@ const DEFAULT_BODY_THRESHOLD = 6000;
 // exists to spare tokens cannot be unbounded in what it spends.
 const DEFAULT_MAX_INJECT = 4000;
 const DEFAULT_SECTION_CAP = 3000;
-// v1's exact truncation formula, reused verbatim for the legacy-format
-// fallback path only (see lib/format.js header comment on why legacy
-// content isn't run through the v2/v3 tiering policy).
-const LEGACY_MAX_INJECT_CHARS = 20000;
+const CEILING_NOTE = '\n[truncated at the injection ceiling — read HANDOFF.md or run /handoff-resume]';
 
 // Always injected regardless of total body size — the three sections that
 // are both typically small and highest-value for resuming work cheaply.
@@ -170,8 +167,15 @@ function buildSessionTitle(source, presetTitle, root, digest) {
 // lib/hook-install.js for what is being installed.
 let pendingHookAnnouncement = null;
 
+/** The ceiling holds on every path, legacy included. The one-time hook
+ * announcement is plugin text, not repository content, and rides outside it. */
+function capToCeiling(text) {
+  const ceiling = getMaxInject();
+  return text.length > ceiling ? text.slice(0, Math.max(0, ceiling - CEILING_NOTE.length)) + CEILING_NOTE : text;
+}
+
 function finish(additionalContext) {
-  let finalContext = additionalContext || null;
+  let finalContext = additionalContext ? capToCeiling(additionalContext) : null;
   if (pendingHookAnnouncement) {
     finalContext = finalContext
       ? `${pendingHookAnnouncement}\n\n${finalContext}`
@@ -383,28 +387,31 @@ function main() {
   const onDiskChars = content.length;
   const { ok, data, body } = parseFrontmatter(content);
 
-  // --- Legacy fallback: no/invalid frontmatter, v1-style full injection ---
+  // --- Legacy fallback: no/invalid frontmatter, raw file under the ceiling ---
   if (!ok) {
     // No digest to title from — project name only, from the directory.
     sessionExtras.sessionTitle = buildSessionTitle(source, presetSessionTitle, root, null);
-    const truncated = content.length > LEGACY_MAX_INJECT_CHARS;
-    const legacyBody = truncated
-      ? content.slice(0, LEGACY_MAX_INJECT_CHARS) +
-        '\n\n[...truncated — read the full file directly if needed]'
-      : content;
-
-    const sections = [
+    const legacySections = (body) => [
       MARKER_LEGACY,
       '',
       `HANDOFF.md was found at ${filePath} but does not have a v2 digest frontmatter ` +
         'block (either a pre-v2 file, or a parse failure). Treating it as legacy ' +
-        'content and injecting it in full below. Run /handoff to upgrade it to the ' +
+        'content and injecting it below. Run /handoff to upgrade it to the ' +
         'current format (all existing prose is preserved, never dropped).',
       '',
       '--- HANDOFF.md ---',
-      legacyBody,
+      body,
       '--- end HANDOFF.md ---',
     ];
+    // The body gets what the ceiling leaves after the measured framing and a
+    // savings line, so the closing fence survives the ceiling.
+    const legacyNote = '\n\n[...truncated at the injection ceiling — read the full file directly if needed]';
+    const savingsReserve = 160;
+    const room = Math.max(0, getMaxInject() - legacySections('').join('\n').length - savingsReserve);
+    const legacyBody = content.length > room
+      ? content.slice(0, Math.max(0, room - legacyNote.length)) + legacyNote
+      : content;
+    const sections = legacySections(legacyBody);
     const withoutSavings = sections.join('\n');
     sections.push('');
     sections.push(formatSavingsLine(withoutSavings.length, onDiskChars));
@@ -482,14 +489,11 @@ function main() {
   sections.push('');
   sections.push(formatSavingsLine(withoutSavings.length, onDiskChars));
 
-  // Backstop. fitToCeiling works against a measured-but-approximate overhead,
-  // because the savings line is appended after it runs. Rather than chase an
-  // exact prediction, assert the invariant on the finished string: the ceiling
-  // is a promise about what lands in context, so it holds unconditionally.
-  const ceiling = getMaxInject();
-  const payload = sections.join('\n');
-  const note = '\n[truncated at the injection ceiling — read HANDOFF.md or run /handoff-resume]';
-  finish(payload.length > ceiling ? payload.slice(0, Math.max(0, ceiling - note.length)) + note : payload);
+  // fitToCeiling works against a measured-but-approximate overhead, because
+  // the savings line is appended after it runs. finish() asserts the
+  // invariant on the finished string: the ceiling is a promise about what
+  // lands in context, so it holds unconditionally.
+  finish(sections.join('\n'));
 }
 
 try {

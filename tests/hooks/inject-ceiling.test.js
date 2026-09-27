@@ -143,4 +143,36 @@ test('the savings line still reports real numbers after trimming', () => {
   );
 });
 
+// Every path through session-start is under the ceiling, including the
+// ones that do not parse as a v2 digest: a legacy file, a CRLF or BOM file,
+// an empty frontmatter block. These used to fall through to the legacy
+// path, which injected up to 20,000 chars.
+const LONG_PROSE = '## Notes\n\n' + PARA.repeat(160);
+for (const [name, content] of [
+  ['legacy (no frontmatter)', '# HANDOFF\n\n' + LONG_PROSE],
+  ['CRLF line endings', bloated().replace(/\n/g, '\r\n')],
+  ['a byte-order mark', '﻿' + bloated()],
+  ['an empty frontmatter block', '---\n---\n\n' + LONG_PROSE],
+]) {
+  test(`${name}: held under the default ceiling`, () => {
+    assert.ok(content.length > 20000, `fixture is ${content.length} chars`);
+    const context = inject(repoWith(content));
+    assert.ok(context.length > 0, 'something was injected');
+    assert.ok(context.length <= DEFAULT_CEILING, `injected ${context.length} chars`);
+  });
+}
+
+test('a truncated legacy file keeps its closing fence', () => {
+  const context = inject(repoWith('# HANDOFF\n\n' + LONG_PROSE));
+  assert.ok(context.includes('--- end HANDOFF.md'), context.slice(-300));
+  assert.ok(!context.includes('truncated at the injection ceiling — read HANDOFF.md'), 'fitted before the backstop');
+});
+
+test('CRLF and BOM files are read as v2 digests, not legacy', () => {
+  for (const content of [bloated().replace(/\n/g, '\r\n'), '﻿' + bloated()]) {
+    const context = inject(repoWith(content));
+    assert.ok(!context.includes('legacy format injected'), context.slice(0, 120));
+  }
+});
+
 process.exit(failures === 0 ? 0 : 1);
