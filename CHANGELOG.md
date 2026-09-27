@@ -2,6 +2,82 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.2.0 — 2026-09-27
+
+### Security
+
+- **A project's `notesDir` is confined to the project.** `.handoff/config.json`
+  comes with the repository, and its `notesDir` outranked the user config
+  with no bound: `{"notesDir": "/"}` walked the whole filesystem on every
+  prompt and at session start (23 to 35 s and 3.8 GB per prompt). A project
+  `notesDir` is now used only when it resolves, symlinks included, inside
+  the project root or under an entry of `allowedNotesDirs` in the user
+  config. Otherwise it is ignored with a note on stderr.
+- **The notes index is bounded.** The walk stops at 5,000 files or depth
+  8; the index reads at most 64 KB of a note and 8 MB in all; one 1.5 s
+  deadline covers the walk, the stamp and the build. Past a cap it indexes
+  what it read and says so on stderr. The cache is neither written nor
+  parsed over 4 MB, and a time-capped index is never cached. 124 MB of
+  notes inside a project had cost 1.5 s and 1.4 GB per prompt through a
+  342 MB cache; 128 MB now costs 0.24 s and 196 MB.
+- **Injected repository content is framed as data.** The legacy
+  `HANDOFF.md` block is fenced by lines carrying a token that is random per
+  run, so a line in the file that looks like the closing fence closes
+  nothing, and the framing says the block is data, not instructions. The
+  v2 digest and its sections get the same framing and fence. Router,
+  `/handoff-recall` and session-start notes lines sit between
+  `<<<notes TOKEN` and `>>>notes TOKEN` fences under a heading that calls
+  them quoted data.
+- **`commit_sha` never reaches git as an option.** It is read from
+  `HANDOFF.md`, and a value of `--output=<path>` made `git rev-list` write
+  a file. Only `^[0-9a-f]{4,40}$` is accepted, passed after
+  `--end-of-options`.
+- **`/handoff-recall` keeps the question away from the shell.** It is
+  single-quoted, and a question containing a single quote is written to a
+  temporary file and passed with the new `--file` option.
+- **`migrate.js` imports nothing by default.** A dry run with the implicit
+  defaults (the cwd's `HANDOFF.md` and every `~/.claude/projects` memory)
+  planned 203 global facts. It now exits 2 unless `--handoff` or
+  `--claude-projects` names a source.
+
+### Fixed
+
+- **Concurrent session ends no longer lose an episode.** The SQLite store
+  opens with a 2 s busy timeout and switches to WAL once; before, the
+  second of two simultaneous `SessionEnd` writes failed with "database is
+  locked". Recall opens the store read-only, so a store the session cannot
+  write (a read-only file in a read-only directory) still recalls instead
+  of dropping the memory tier.
+- **The ceiling is fitted by measurement.** The withheld note and savings
+  line, which carry the file path, used to ride on a fixed 400-char slack
+  that a long TMPDIR exhausted; the backstop then cut the closing fence.
+- **CRLF, BOM and empty frontmatter parse as a digest.** They used to fall
+  to the legacy path, which injected up to 20,000 chars (20,662 measured).
+  The 4,000-char ceiling now holds on every session-start path.
+- **PostCompact no longer emits `additionalContext`**, which Claude Code
+  displays for that event but does not add to context. Re-grounding after
+  compaction is the `SessionStart` `source: compact` path, now tested end
+  to end with the checkpoint and the memory tier.
+- **The notes cache notices renames and edits**: its stamp hashes every
+  path with its mtime and size, which also catches an edit that keeps an
+  old mtime (`cp -p`, `rsync -a`). A note without a frontmatter date is dated by the local day
+  of its mtime, not the UTC day.
+
+### Changed
+
+- **Router threshold 0.55 → 0.8.** At 0.55, 2 of 16 scorable recalls in a
+  week of `router-log.jsonl` carried a note the session used.
+  `HANDOFF_ROUTER_THRESHOLD` still overrides it.
+- **Router latency** stays level: within about 1 ms of 3.1.1 per prompt on
+  a 330-note fixture. `crypto` loads only when a fence is printed.
+
+### Removed
+
+- **`migrate.js --brain` is retired.** The vault import copied a notes
+  tree into the store and polluted recall; the notes reader answers from
+  the notes themselves. The flag exits 2 with a message pointing at
+  `notesDir` and writes nothing.
+
 ## handoff 3.1.1 — 2026-09-22
 
 ### Changed
