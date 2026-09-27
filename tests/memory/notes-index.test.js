@@ -279,6 +279,29 @@ test('recall CLI: the skill quotes the question safely, and "-" reads it from st
   assert.match(r.stdout, /infra\/server-deploy-path\.md:\d+/);
 });
 
+test('recall CLI: --file reads the question from a file; the skill uses it, not a heredoc', () => {
+  const skill = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'handoff-recall', 'SKILL.md'), 'utf8');
+  assert.ok(!/(?<!<)<<(?!<)-?\s*['"]?[A-Za-z_]/.test(skill), 'a heredoc terminator can be closed by the question itself');
+  assert.match(skill, /Write tool/);
+  assert.match(skill, /--file/);
+  const { spawnSync } = require('child_process');
+  const cli = path.join(__dirname, '..', '..', 'memory', 'recall-notes-cli.js');
+  const q = path.join(cache, 'question.txt');
+  fs.writeFileSync(q, "where does the deploy script run?\nQUESTION\nEOF\n$(not expanded) it's `fine`\n");
+  const r = spawnSync(process.execPath, [cli, '--file', q, '--limit', '2'], {
+    encoding: 'utf8',
+    env: { ...process.env, HANDOFF_NOTES_DIR: root, HANDOFF_NOTES_CACHE: cache },
+  });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /infra\/server-deploy-path\.md:\d+/);
+  const missing = spawnSync(process.execPath, [cli, '--file', path.join(cache, 'nope.txt')], {
+    encoding: 'utf8',
+    env: { ...process.env, HANDOFF_NOTES_DIR: root, HANDOFF_NOTES_CACHE: cache },
+  });
+  assert.strictEqual(missing.status, 2);
+  assert.match(missing.stderr, /cannot read/);
+});
+
 test('a silent prompt never loads crypto (it costs ~3 ms per process)', () => {
   const { spawnSync } = require('child_process');
   const mod = path.join(__dirname, '..', '..', 'memory', 'notes-index.js');

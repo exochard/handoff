@@ -2,6 +2,7 @@
 'use strict';
 /**
  * `node memory/recall-notes-cli.js '<question>' [--limit N] [--budget N]`
+ * `node memory/recall-notes-cli.js --file question.txt [--limit N] [--budget N]`
  * `node memory/recall-notes-cli.js - [--limit N] [--budget N] < question.txt`
  *
  * The pull half of the gateway: the same reader the prompt router uses,
@@ -17,21 +18,32 @@ function main(argv) {
   const args = argv.slice(2);
   let limit = 5;
   let budget = 1200;
+  let file = null;
   const words = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--limit' && args[i + 1]) limit = Number(args[++i]) || limit;
     else if (args[i] === '--budget' && args[i + 1]) budget = Number(args[++i]) || budget;
+    else if (args[i] === '--file' && args[i + 1]) file = args[++i];
     else words.push(args[i]);
   }
-  // `-` reads the question from stdin, so no shell quoting touches it.
-  const question = (words.length === 1 && words[0] === '-' ? fs.readFileSync(0, 'utf8') : words.join(' ')).trim();
+  // `--file` and `-` (stdin) take the question from outside the command
+  // line, so no shell quoting touches it.
+  let question;
+  try {
+    question = (file ? fs.readFileSync(file, 'utf8')
+      : words.length === 1 && words[0] === '-' ? fs.readFileSync(0, 'utf8')
+        : words.join(' ')).trim();
+  } catch (err) {
+    process.stderr.write(`handoff recall: cannot read the question: ${err.message}\n`);
+    return 2;
+  }
   const dir = notes.notesDir(process.cwd());
   if (!dir) {
     process.stderr.write('handoff recall: no notes directory. Set HANDOFF_NOTES_DIR or {"notesDir": ...} in ~/.config/handoff/config.json\n');
     return 2;
   }
   if (!question) {
-    process.stderr.write("usage: recall-notes-cli.js '<question>' | - [--limit N] [--budget N]\n");
+    process.stderr.write("usage: recall-notes-cli.js '<question>' | --file <path> | - [--limit N] [--budget N]\n");
     return 2;
   }
   const index = notes.loadIndex(dir);

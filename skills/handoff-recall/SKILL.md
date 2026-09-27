@@ -14,13 +14,12 @@ node "${CLAUDE_PLUGIN_ROOT}/memory/recall-notes-cli.js" '<question>' [--limit 5]
 ```
 
 Put the question in single quotes so the shell expands nothing in it (`$(...)`,
-backticks, `$VAR`). If the question itself contains a single quote, pass `-` and
-send the question on stdin instead:
+backticks, `$VAR`). If the question contains a single quote, keep it away from the
+shell entirely: write it to a temporary file with the Write tool (for example
+`/tmp/handoff-recall-question.txt`) and pass that file:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/memory/recall-notes-cli.js" - --limit 5 <<'QUESTION'
-<question>
-QUESTION
+node "${CLAUDE_PLUGIN_ROOT}/memory/recall-notes-cli.js" --file /tmp/handoff-recall-question.txt [--limit 5]
 ```
 
 Each line is `- <title>: <the note's own line> · <path>:<line> · <date>`, and the lines
