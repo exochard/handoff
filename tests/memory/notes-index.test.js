@@ -261,6 +261,21 @@ test('a note without a frontmatter date is dated by its mtime in local time, not
   }
 });
 
+test('recall CLI: the skill quotes the question safely, and "-" reads it from stdin', () => {
+  const skill = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'handoff-recall', 'SKILL.md'), 'utf8');
+  assert.ok(!skill.includes('"<question>"'), 'a double-quoted question lets $(...) expand');
+  assert.ok(skill.includes("'<question>'"), 'single-quoted form shown');
+  const { spawnSync } = require('child_process');
+  const cli = path.join(__dirname, '..', '..', 'memory', 'recall-notes-cli.js');
+  const r = spawnSync(process.execPath, [cli, '-', '--limit', '2'], {
+    input: "where does the deploy script run? it's `$(not expanded)`\n",
+    encoding: 'utf8',
+    env: { ...process.env, HANDOFF_NOTES_DIR: root, HANDOFF_NOTES_CACHE: cache },
+  });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /infra\/server-deploy-path\.md:\d+/);
+});
+
 test('a missing tree yields no index, never an exception', () => {
   assert.strictEqual(notes.loadIndex('/nonexistent/notes/tree'), null);
   assert.strictEqual(notes.loadIndex(null), null);

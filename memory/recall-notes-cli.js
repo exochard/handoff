@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * `node memory/recall-notes-cli.js "<question>" [--limit N] [--budget N]`
+ * `node memory/recall-notes-cli.js '<question>' [--limit N] [--budget N]`
+ * `node memory/recall-notes-cli.js - [--limit N] [--budget N] < question.txt`
  *
  * The pull half of the gateway: the same reader the prompt router uses,
  * asked directly. Prints note lines with provenance (path:line · date) or
  * nothing. Exit 0 either way; exit 2 only when no notes directory is
  * configured, so a caller can tell "nothing matched" from "not set up".
  */
+const fs = require('fs');
 const path = require('path');
 const notes = require('./notes-index.js');
 
@@ -21,14 +23,15 @@ function main(argv) {
     else if (args[i] === '--budget' && args[i + 1]) budget = Number(args[++i]) || budget;
     else words.push(args[i]);
   }
-  const question = words.join(' ').trim();
+  // `-` reads the question from stdin, so no shell quoting touches it.
+  const question = (words.length === 1 && words[0] === '-' ? fs.readFileSync(0, 'utf8') : words.join(' ')).trim();
   const dir = notes.notesDir(process.cwd());
   if (!dir) {
-    process.stderr.write('handoff recall: no notes directory. Set HANDOFF_NOTES_DIR or .handoff/config.json {"notesDir": ...}\n');
+    process.stderr.write('handoff recall: no notes directory. Set HANDOFF_NOTES_DIR or {"notesDir": ...} in ~/.config/handoff/config.json\n');
     return 2;
   }
   if (!question) {
-    process.stderr.write('usage: recall-notes-cli.js "<question>" [--limit N] [--budget N]\n');
+    process.stderr.write("usage: recall-notes-cli.js '<question>' | - [--limit N] [--budget N]\n");
     return 2;
   }
   const index = notes.loadIndex(dir);

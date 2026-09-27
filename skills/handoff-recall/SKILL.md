@@ -10,7 +10,17 @@ The plugin's prompt router already watches every prompt and injects note lines w
 the notes clearly speak to it. This command is the pull side: ask directly.
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/memory/recall-notes-cli.js" "<question>" [--limit 5] [--budget 1200]
+node "${CLAUDE_PLUGIN_ROOT}/memory/recall-notes-cli.js" '<question>' [--limit 5] [--budget 1200]
+```
+
+Put the question in single quotes so the shell expands nothing in it (`$(...)`,
+backticks, `$VAR`). If the question itself contains a single quote, pass `-` and
+send the question on stdin instead:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/memory/recall-notes-cli.js" - --limit 5 <<'QUESTION'
+<question>
+QUESTION
 ```
 
 Each line is `- <title>: <the note's own line> · <path>:<line> · <date>`, and the lines
