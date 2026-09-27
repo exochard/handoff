@@ -28,12 +28,13 @@
  *                          store directory (~/.local/share/handoff), never
  *                          inside the notes tree, which belongs to the user.
  *
- * The cache is keyed on the tree's file count and newest mtime, so an
- * edited note invalidates it and an unchanged tree costs one directory
+ * The cache is keyed on the tree's file count, newest mtime and a hash of
+ * the sorted path list, so an edited or renamed note invalidates it and an unchanged tree costs one directory
  * walk per prompt. The walk is bounded (WALK_LIMITS): past the file,
  * depth or wall-clock cap it stops and the index is built from what it
  * found, marked `partial`.
  */
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -176,7 +177,8 @@ function noteDate(data, stat) {
     const v = data[k];
     if (v && /^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
   }
-  return stat.mtime.toISOString().slice(0, 10);
+  const m = stat.mtime; // the user's calendar day, not UTC's
+  return `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, '0')}-${String(m.getDate()).padStart(2, '0')}`;
 }
 
 function buildNote(file, dir) {
@@ -217,7 +219,9 @@ function treeStamp(files) {
       /* raced away; the count changes next time */
     }
   }
-  return `${files.length}:${Math.round(newest)}`;
+  // Count and newest mtime miss a rename, which keeps both; the path list does not.
+  const names = crypto.createHash('sha1').update([...files].sort().join('\n')).digest('hex').slice(0, 16);
+  return `${files.length}:${Math.round(newest)}:${names}`;
 }
 
 /** Load the index for `dir`, from cache when the tree has not changed.

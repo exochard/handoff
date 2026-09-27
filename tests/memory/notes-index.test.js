@@ -233,6 +233,34 @@ test('the cache is reused for an unchanged tree and rebuilt when a note changes'
   assert.notStrictEqual(a.stamp, c.stamp);
 });
 
+test('a rename with the same count and mtimes invalidates the cache', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-rename-'));
+  fs.writeFileSync(path.join(tree, 'alpha.md'), '# alpha\nthe alpha note body line\n');
+  fs.writeFileSync(path.join(tree, 'beta.md'), '# beta\nthe beta note body line\n');
+  const a = notes.loadIndex(tree);
+  fs.renameSync(path.join(tree, 'beta.md'), path.join(tree, 'gamma.md'));
+  const b = notes.loadIndex(tree);
+  assert.notStrictEqual(a.stamp, b.stamp);
+  assert.deepStrictEqual(b.notes.map((n) => n.path).sort(), ['alpha.md', 'gamma.md']);
+  fs.rmSync(tree, { recursive: true, force: true });
+});
+
+test('a note without a frontmatter date is dated by its mtime in local time, not UTC', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-tz-'));
+  const f = path.join(tree, 'late.md');
+  fs.writeFileSync(f, '# late\nwritten late in the evening, UTC\n');
+  const when = new Date('2026-01-01T12:30:00Z'); // 2026-01-02 02:30 at UTC+14
+  fs.utimesSync(f, when, when);
+  const tz = process.env.TZ;
+  process.env.TZ = 'Pacific/Kiritimati';
+  try {
+    assert.strictEqual(notes.loadIndex(tree).notes[0].date, '2026-01-02');
+  } finally {
+    if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+    fs.rmSync(tree, { recursive: true, force: true });
+  }
+});
+
 test('a missing tree yields no index, never an exception', () => {
   assert.strictEqual(notes.loadIndex('/nonexistent/notes/tree'), null);
   assert.strictEqual(notes.loadIndex(null), null);
