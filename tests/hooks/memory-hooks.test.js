@@ -5,7 +5,8 @@
  * Black-box integration tests for the memory layer inside the LIVE hooks:
  * SessionStart recall injection (provenance labels, ceiling behavior, kill
  * switch, first-run and corrupt-store degradation, notes-convention line),
- * PostCompact re-grounding JSON, and SessionEnd episode capture + notes
+ * PostCompact's plain checkpoint line, SessionStart source=compact
+ * re-grounding, and SessionEnd episode capture + notes
  * folding. Every spawn points HANDOFF_MEMORY_DIR at a throwaway store —
  * the real ~/.local/share is never touched.
  */
@@ -107,10 +108,10 @@ function setupRepoWithHandoff(project, goal) {
   return dir;
 }
 
-function runHook(script, dir, storeDir, env = {}) {
+function runHook(script, dir, storeDir, env = {}, input = {}) {
   return spawnSync('node', [script], {
     cwd: dir,
-    input: JSON.stringify({ cwd: dir, source: 'startup' }),
+    input: JSON.stringify({ cwd: dir, source: 'startup', ...input }),
     encoding: 'utf8',
     timeout: 15000,
     env: {
@@ -194,24 +195,32 @@ test('SessionStart ignores a project notesDir outside the project (never walks "
   assert.ok(!additionalContextOf(result).includes('[notes]'));
 });
 
-test('PostCompact re-grounds via JSON additionalContext and still writes the checkpoint', () => {
+test('PostCompact writes the checkpoint and prints only its advisory line, even with memory active', () => {
+  // Claude Code does not accept additionalContext for PostCompact (it only
+  // displays it), so re-grounding belongs to SessionStart source=compact.
   const storeDir = mkdtemp();
   const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
   seedStore(storeDir, 'demo-app');
 
   const result = runHook(POST_COMPACT, dir, storeDir, {});
   assert.strictEqual(result.status, 0);
-  const trimmed = result.stdout.trim();
-  assert.ok(trimmed.startsWith('{') && trimmed.endsWith('}') && !trimmed.includes('\n'),
-    'single-line JSON when memory is active');
-  const parsed = JSON.parse(trimmed);
-  assert.strictEqual(parsed.hookSpecificOutput.hookEventName, 'PostCompact');
-  assert.ok(parsed.hookSpecificOutput.additionalContext.includes('just compacted'));
-  assert.ok(parsed.hookSpecificOutput.additionalContext.includes('zeppelin trap'));
-  assert.ok(fs.existsSync(path.join(dir, '.handoff', 'checkpoint.json')), 'checkpoint still written');
+  const out = result.stdout.trim();
+  assert.ok(out.startsWith('[handoff]'), out);
+  assert.ok(!out.includes('{') && !out.includes('hookSpecificOutput'), 'no JSON payload');
+  assert.ok(fs.existsSync(path.join(dir, '.handoff', 'checkpoint.json')), 'checkpoint written');
+});
 
-  const off = runHook(POST_COMPACT, dir, storeDir, { HANDOFF_MEMORY: 'off' });
-  assert.ok(off.stdout.trim().startsWith('[handoff]'), 'memory off keeps the plain advisory line');
+test('SessionStart source=compact re-grounds from the checkpoint and the memory tier together', () => {
+  const storeDir = mkdtemp();
+  const dir = setupRepoWithHandoff('demo-app', 'Ship the zeppelin dashboard');
+  seedStore(storeDir, 'demo-app');
+  assert.strictEqual(runHook(POST_COMPACT, dir, storeDir, {}).status, 0);
+
+  const ctx = additionalContextOf(runHook(SESSION_START, dir, storeDir, {}, { source: 'compact' }));
+  assert.ok(ctx.includes('just compacted'), 'compaction note');
+  assert.ok(ctx.includes('post-compact'), 'the checkpoint PostCompact just wrote');
+  assert.ok(ctx.includes('## Memory') && ctx.includes('zeppelin trap'), 'memory recall rides along');
+  assert.ok(ctx.length <= 4000, `under the ceiling (${ctx.length})`);
 });
 
 test('SessionEnd captures an episode (goal from HANDOFF, git-delta outcome) and folds notes.md', () => {

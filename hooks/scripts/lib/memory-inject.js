@@ -4,7 +4,7 @@
 /**
  * Memory recall injection for the hook layer — the push half of handoff
  * v3's promise: memory that ACTS at the decision point instead of waiting
- * to be searched. SessionStart (and PostCompact re-grounding) call
+ * to be searched. SessionStart (including source=compact re-grounding) calls
  * attachMemoryTier()/buildMemorySection(); SessionEnd capture calls
  * captureSessionEnd() from lib/memory-capture.js.
  *
@@ -30,7 +30,6 @@ const path = require('path');
 
 const MEMORY_HEADING = 'Memory';
 const DEFAULT_BUDGET = 700;
-const POSTCOMPACT_BUDGET = 400;
 const RECALL_LIMIT = 8;
 const NOTES_CONVENTION_LINE =
   'Memory store active: keep .handoff/notes.md updated as you work — it survives compaction.';
@@ -266,7 +265,6 @@ module.exports = {
   MEMORY_HEADING,
   NOTES_CONVENTION_LINE,
   DEFAULT_BUDGET,
-  POSTCOMPACT_BUDGET,
   enabled,
   verbose,
   memoryDir,

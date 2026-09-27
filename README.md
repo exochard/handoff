@@ -216,8 +216,9 @@ lifecycle:
   confidence), capped by a per-tier budget and the total 4000-char
   `HANDOFF_MAX_INJECT_CHARS` ceiling. Nothing matching, nothing injected.
   `HANDOFF_MEMORY=off` kills the tier entirely.
-- **Compaction-proof loop.** `PostCompact` re-grounds the session from the
-  store right after an auto-summary; `SessionEnd` captures the episode
+- **Compaction-proof loop.** `PostCompact` writes the mechanical checkpoint
+  and the `SessionStart` that follows compaction (`source: compact`)
+  re-grounds the session from it and the store; `SessionEnd` captures the episode
   mechanically and folds the agent-maintained `.handoff/notes.md` companion
   into it. A session that gets compacted to death still leaves its
   knowledge behind.
