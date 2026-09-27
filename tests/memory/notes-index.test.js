@@ -138,7 +138,10 @@ test('notesDir: a symlink inside the project that points outside it is rejected'
 });
 
 test('the walk is bounded by default: 5,000 files, depth 8, 1.5 s', () => {
-  assert.deepStrictEqual({ ...notes.WALK_LIMITS }, { maxFiles: 5000, maxDepth: 8, maxMs: 1500 });
+  assert.deepStrictEqual({ ...notes.WALK_LIMITS }, {
+    maxFiles: 5000, maxDepth: 8, maxMs: 1500,
+    maxNoteBytes: 64 * 1024, maxTotalBytes: 8 * 1024 * 1024, maxCacheBytes: 4 * 1024 * 1024,
+  });
   const big = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-big-'));
   for (let d = 0; d < 11; d++) {
     fs.mkdirSync(path.join(big, `d${d}`));
@@ -288,6 +291,84 @@ test('a silent prompt never loads crypto (it costs ~3 ms per process)', () => {
   `);
   const r = spawnSync(process.execPath, [probe], { encoding: 'utf8', env: { ...process.env, HANDOFF_NOTES_CACHE: cache } });
   assert.strictEqual(r.stdout, 'false', r.stderr);
+});
+
+function freshCache() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-notes-cache-'));
+  process.env.HANDOFF_NOTES_CACHE = dir;
+  return path.join(dir, 'notes-index.json');
+}
+
+test('the index reads at most 64 KB of a note and 8 MB in all', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-bytes-'));
+  const filler = 'ordinary filler words that repeat across the page\n'.repeat(2000); // ~100 KB
+  fs.writeFileSync(path.join(tree, 'big.md'), '# big\nearlytoken sits near the top\n' + filler + 'latetoken sits past the cap\n');
+  const cf = freshCache();
+  const index = withStderr(() => notes.loadIndex(tree)).value;
+  const tokens = new Set(index.notes[0].bodyLines.flatMap((b) => b.tokens));
+  assert.ok(tokens.has('earlytoken'));
+  assert.ok(!tokens.has('latetoken'), 'text past 64 KB is not read');
+  for (let i = 0; i < 6; i++) fs.writeFileSync(path.join(tree, `n${i}.md`), `# n${i}\nbody line number ${i}\n` + filler);
+  const capped = withStderr(() => notes.loadIndex(tree, { limits: { maxTotalBytes: 3 * 64 * 1024 } }));
+  assert.strictEqual(capped.value.notes.length, 3, 'the total byte cap stops the build');
+  assert.strictEqual(capped.value.partial, true);
+  assert.match(capped.err, /partial/);
+  assert.ok(fs.existsSync(cf), 'a byte-capped index is deterministic, so it is cached');
+  fs.rmSync(tree, { recursive: true, force: true });
+});
+
+test('the deadline also stops the stamp and the build, and a time-capped index is never cached', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-late-'));
+  for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(tree, `n${i}.md`), `# n${i}\nbody line number ${i}\n`);
+  const cf = freshCache();
+  // The clock stands still through the walk (one read per directory and
+  // entry, ~42 here) and jumps past the deadline after that.
+  let calls = 0;
+  const clock = () => (calls++ < 50 ? 0 : 1e12);
+  const { value } = withStderr(() => notes.loadIndex(tree, { clock }));
+  assert.strictEqual(value.partial, true);
+  assert.ok(value.notes.length < 40, `${value.notes.length} notes`);
+  assert.strictEqual(value.stamp, null, 'no stamp for a time-capped index');
+  assert.ok(!fs.existsSync(cf), 'a time-capped index is not written, so partial walks do not thrash the cache');
+  fs.rmSync(tree, { recursive: true, force: true });
+});
+
+test('the cache is neither written nor parsed over 4 MB', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-bigcache-'));
+  for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(tree, `n${i}.md`), `# n${i}\nbody line number ${i} with some words\n`);
+  const cf = freshCache();
+  notes.loadIndex(tree, { limits: { maxCacheBytes: 100 } });
+  assert.ok(!fs.existsSync(cf), 'an index over the cache cap is not written');
+  notes.loadIndex(tree);
+  assert.ok(fs.existsSync(cf));
+  const cached = JSON.parse(fs.readFileSync(cf, 'utf8'));
+  cached.builtAt = 'from-cache';
+  fs.writeFileSync(cf, JSON.stringify(cached) + ' '.repeat(5000)); // valid JSON, over the cap below
+  assert.strictEqual(notes.loadIndex(tree).builtAt, 'from-cache', 'under the default cap the cache is read');
+  const capped = notes.loadIndex(tree, { limits: { maxCacheBytes: 3000 } });
+  assert.notStrictEqual(capped.builtAt, 'from-cache', 'a cache file over the cap is not parsed');
+  fs.rmSync(tree, { recursive: true, force: true });
+});
+
+test('an edit that keeps the old mtime (cp -p, rsync -a) still changes the stamp', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cpp-'));
+  const older = path.join(tree, 'older.md');
+  const newer = path.join(tree, 'newer.md');
+  fs.writeFileSync(older, '# older\nthe first version of this line\n');
+  fs.writeFileSync(newer, '# newer\nanother note entirely\n');
+  const past = new Date('2026-01-01T00:00:00Z');
+  fs.utimesSync(older, past, past);
+  freshCache();
+  const a = notes.loadIndex(tree);
+  fs.writeFileSync(older, '# older\nthe second, longer version of this line\n');
+  fs.utimesSync(older, past, past);
+  const b = notes.loadIndex(tree);
+  assert.notStrictEqual(a.stamp, b.stamp, 'size is in the stamp');
+  const earlier = new Date('2025-06-01T00:00:00Z');
+  fs.utimesSync(older, earlier, earlier); // not the newest file, so the newest mtime is unchanged
+  const c = notes.loadIndex(tree);
+  assert.notStrictEqual(b.stamp, c.stamp, 'every mtime is in the stamp, not only the newest');
+  fs.rmSync(tree, { recursive: true, force: true });
 });
 
 test('a missing tree yields no index, never an exception', () => {

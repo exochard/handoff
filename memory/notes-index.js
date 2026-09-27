@@ -28,11 +28,11 @@
  *                          store directory (~/.local/share/handoff), never
  *                          inside the notes tree, which belongs to the user.
  *
- * The cache is keyed on the tree's file count, newest mtime and a hash of
- * the sorted path list, so an edited or renamed note invalidates it and an unchanged tree costs one directory
- * walk per prompt. The walk is bounded (WALK_LIMITS): past the file,
- * depth or wall-clock cap it stops and the index is built from what it
- * found, marked `partial`.
+ * The cache is keyed on the file count and a hash of every path with its
+ * mtime and size, so an edited or renamed note invalidates it and an
+ * unchanged tree costs one directory walk per prompt. The walk, the bytes
+ * read and the cache are bounded (WALK_LIMITS): past a cap the index is
+ * built from what was read and marked `partial`.
  */
 const fs = require('fs');
 const os = require('os');
@@ -49,9 +49,17 @@ const SIGNAL_TOKENS = 6;
 const SKIP_DIRS = new Set(['.git', '.obsidian', '.trash', 'node_modules', '_archive', '.handoff']);
 // Index files at the tree root list every note and would match every prompt.
 const SKIP_ROOT_FILES = new Set(['MEMORY.md', 'index.md', 'README.md', 'HANDOFF.md']);
-// The walk runs on every prompt. A misconfigured tree (a notesDir of "/")
-// once took 23 to 35 s and 3.8 GB per prompt; these caps bound the worst case.
-const WALK_LIMITS = Object.freeze({ maxFiles: 5000, maxDepth: 8, maxMs: 1500 });
+// The walk and the index run on every prompt. A notesDir of "/" once took
+// 23 to 35 s and 3.8 GB per prompt, and 124 MB of real notes 1.4 GB through
+// a 342 MB cache; these caps bound the walk, the bytes read and the cache.
+const WALK_LIMITS = Object.freeze({
+  maxFiles: 5000,
+  maxDepth: 8,
+  maxMs: 1500, // one deadline for the walk, the stamp and the build
+  maxNoteBytes: 64 * 1024,
+  maxTotalBytes: 8 * 1024 * 1024,
+  maxCacheBytes: 4 * 1024 * 1024,
+});
 
 function expandHome(p, base) {
   return path.resolve(base || process.cwd(), p.trim().replace(/^~(?=$|\/)/, os.homedir()));
@@ -119,16 +127,16 @@ function cacheFile() {
   return path.join(dir, 'notes-index.json');
 }
 
-/** Markdown files under `root`, bounded by `limits`. `stopped` names the cap
- * that ended the walk early (files, time); `deep` says a directory past
- * maxDepth was skipped. Symlinked directories are never followed. */
-function walk(root, limits = WALK_LIMITS) {
+/** Markdown files under `root`, bounded by `limits` and `late()`. `stopped`
+ * names the cap that ended the walk early (files, time); `deep` says a
+ * directory past maxDepth was skipped. Symlinked directories are never
+ * followed. */
+function walk(root, limits, late) {
   const files = [];
-  const deadline = Date.now() + limits.maxMs;
   let stopped = null;
   let deep = false;
   const visit = (dir, depth) => {
-    if (Date.now() > deadline) stopped = 'time';
+    if (late()) stopped = 'time';
     if (stopped) return;
     let entries;
     try {
@@ -137,6 +145,7 @@ function walk(root, limits = WALK_LIMITS) {
       return;
     }
     for (const e of entries) {
+      if (!stopped && late()) stopped = 'time';
       if (stopped) return;
       if (e.name.startsWith('.') && e.isDirectory()) continue;
       if (SKIP_DIRS.has(e.name)) continue;
@@ -180,9 +189,18 @@ function noteDate(data, stat) {
   return `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, '0')}-${String(m.getDate()).padStart(2, '0')}`;
 }
 
-function buildNote(file, dir) {
-  const text = fs.readFileSync(file, 'utf8');
-  const stat = fs.statSync(file);
+/** The first `max` bytes of a file (a cut multibyte character decodes as U+FFFD). */
+function readHead(file, max, buf) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const n = fs.readSync(fd, buf, 0, Math.min(max, buf.length), 0);
+    return buf.toString('utf8', 0, n);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function buildNote(file, dir, text, stat) {
   const { data, bodyStart } = readFrontmatter(text);
   const lines = text.split('\n');
   const bodyLineOffset = text.slice(0, bodyStart).split('\n').length - 1;
@@ -208,54 +226,87 @@ function buildNote(file, dir) {
   };
 }
 
-function treeStamp(files) {
-  let newest = 0;
-  for (const f of files) {
+/**
+ * The cache key: file count plus an FNV-1a hash of every sorted path with
+ * its mtime and size, so a rename, an edit and an edit that keeps an old
+ * mtime (cp -p, rsync -a) all change it. FNV-1a, not crypto: loading crypto
+ * alone costs ~3 ms a prompt. Returns the stats for the build to reuse, and
+ * a null stamp when the deadline passed first.
+ */
+function treeStamp(files, late) {
+  const order = files.map((f, i) => i).sort((x, y) => (files[x] < files[y] ? -1 : files[x] > files[y] ? 1 : 0));
+  const stats = new Array(files.length).fill(null);
+  let h = 0x811c9dc5;
+  const mix = (str) => {
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);
+    h = Math.imul(h ^ 10, 0x01000193);
+  };
+  for (const i of order) {
+    if (late()) return { stamp: null, stats };
     try {
-      const m = fs.statSync(f).mtimeMs;
-      if (m > newest) newest = m;
+      stats[i] = fs.statSync(files[i]);
     } catch {
       /* raced away; the count changes next time */
     }
+    mix(files[i]);
+    if (stats[i]) mix(`${stats[i].mtimeMs}:${stats[i].size}`);
   }
-  // Count and newest mtime miss a rename, which keeps both; the path list
-  // does not. FNV-1a, not crypto: loading crypto alone costs ~3 ms a prompt.
-  let h = 0x811c9dc5;
-  for (const f of [...files].sort()) {
-    for (let i = 0; i < f.length; i++) h = Math.imul(h ^ f.charCodeAt(i), 0x01000193);
-    h = Math.imul(h ^ 10, 0x01000193);
-  }
-  return `${files.length}:${Math.round(newest)}:${(h >>> 0).toString(16)}`;
+  return { stamp: `${files.length}:${(h >>> 0).toString(16)}`, stats };
 }
 
-/** Load the index for `dir`, from cache when the tree has not changed.
- * `limits` overrides WALK_LIMITS (tests). */
-function loadIndex(dir, { limits = WALK_LIMITS } = {}) {
-  if (!dir || !fs.existsSync(dir)) return null;
-  const { files, stopped, deep } = walk(dir, limits);
-  const partial = Boolean(stopped);
-  if (stopped || deep) {
-    const why = stopped === 'files' ? `the ${limits.maxFiles}-file cap`
-      : stopped === 'time' ? `the ${limits.maxMs} ms cap`
-        : `depth ${limits.maxDepth}`;
-    process.stderr.write(`handoff notes: walk of ${dir} stopped at ${why}; `
-      + `${partial ? 'the index is partial' : 'deeper directories were skipped'} (${files.length} notes)\n`);
-  }
-  const stamp = treeStamp(files);
-  const cf = cacheFile();
+function readCache(cf, dir, stamp, maxBytes) {
   try {
+    if (fs.statSync(cf).size > maxBytes) return null;
     const cached = JSON.parse(fs.readFileSync(cf, 'utf8'));
     if (cached && cached.dir === dir && cached.stamp === stamp && Array.isArray(cached.notes)) return cached;
   } catch {
-    /* rebuild */
+    /* absent or unreadable: rebuild */
   }
+  return null;
+}
+
+/**
+ * Load the index for `dir`, from cache when the tree has not changed.
+ * One deadline covers the walk, the stamp and the build. A time-capped
+ * index is partial in a different way on every run, so it is neither
+ * stamped nor cached; a file- or byte-capped one is the same every run and
+ * is. `limits` overrides WALK_LIMITS and `clock` Date.now (tests).
+ */
+function loadIndex(dir, { limits = {}, clock = Date.now } = {}) {
+  if (!dir || !fs.existsSync(dir)) return null;
+  const lim = { ...WALK_LIMITS, ...limits };
+  const deadline = clock() + lim.maxMs;
+  const late = () => clock() > deadline;
+  const walked = walk(dir, lim, late);
+  const { files, deep } = walked;
+  let stopped = walked.stopped;
+  const { stamp, stats } = stopped === 'time' ? { stamp: null, stats: [] } : treeStamp(files, late);
+  if (!stamp) stopped = 'time';
+  const cf = cacheFile();
+  const cached = stamp ? readCache(cf, dir, stamp, lim.maxCacheBytes) : null;
+  if (cached) return cached;
+
   const notes = [];
-  for (const f of files) {
+  const buf = Buffer.allocUnsafe(lim.maxNoteBytes);
+  let bytes = 0;
+  for (let i = 0; i < files.length && stopped !== 'time'; i++) {
+    if (late()) { stopped = 'time'; break; }
+    if (bytes >= lim.maxTotalBytes) { stopped = stopped || 'bytes'; break; }
+    if (!stats[i]) continue;
     try {
-      notes.push(buildNote(f, dir));
+      const text = readHead(files[i], Math.min(lim.maxNoteBytes, lim.maxTotalBytes - bytes), buf);
+      bytes += Buffer.byteLength(text);
+      notes.push(buildNote(files[i], dir, text, stats[i]));
     } catch {
       /* unreadable note: skip, never fail the hook */
     }
+  }
+  const partial = Boolean(stopped);
+  if (stopped || deep) {
+    const why = { files: `the ${lim.maxFiles}-file cap`, time: `the ${lim.maxMs} ms cap`, bytes: `the ${lim.maxTotalBytes}-byte cap` }[stopped]
+      || `depth ${lim.maxDepth}`;
+    process.stderr.write(`handoff notes: indexing ${dir} stopped at ${why}; `
+      + `${partial ? 'the index is partial' : 'deeper directories were skipped'} (${notes.length} notes)\n`);
   }
   const df = {};
   for (const n of notes) {
@@ -263,12 +314,17 @@ function loadIndex(dir, { limits = WALK_LIMITS } = {}) {
     for (const b of n.bodyLines) for (const t of b.tokens) seen.add(t);
     for (const t of seen) df[t] = (df[t] || 0) + 1;
   }
-  const index = { dir, stamp, partial, builtAt: new Date().toISOString(), notes, df };
-  try {
-    fs.mkdirSync(path.dirname(cf), { recursive: true });
-    fs.writeFileSync(cf, JSON.stringify(index));
-  } catch {
-    /* cache is a convenience */
+  const index = { dir, stamp: stopped === 'time' ? null : stamp, partial, builtAt: new Date().toISOString(), notes, df };
+  if (index.stamp) {
+    try {
+      const json = JSON.stringify(index);
+      if (Buffer.byteLength(json) <= lim.maxCacheBytes) {
+        fs.mkdirSync(path.dirname(cf), { recursive: true });
+        fs.writeFileSync(cf, json);
+      }
+    } catch {
+      /* cache is a convenience */
+    }
   }
   return index;
 }
