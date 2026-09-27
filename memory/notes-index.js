@@ -337,17 +337,28 @@ function query(index, text, { limit = 5 } = {}) {
   };
 }
 
-/** One line per hit, provenance last, within `budget` characters total. */
-function formatHits(hits, { budget = 600, heading = '[handoff:recall]' } = {}) {
-  const lines = [heading];
-  let used = heading.length;
+/**
+ * One line per hit, provenance last, within `budget` characters total.
+ * With `fence` set, the hit lines sit between `<<<fence TOKEN` and
+ * `>>>fence TOKEN` lines, TOKEN random per call: note text is data, and a
+ * note cannot guess the token to close the block early.
+ */
+function formatHits(hits, { budget = 600, heading = '[handoff:recall]', fence = null } = {}) {
+  const token = fence ? crypto.randomBytes(6).toString('hex') : '';
+  const open = fence ? `<<<${fence} ${token}` : null;
+  const close = fence ? `>>>${fence} ${token}` : null;
+  const lines = open ? [heading, open] : [heading];
+  const head = lines.length;
+  let used = heading.length + (open ? open.length + close.length + 2 : 0);
   for (const h of hits) {
-    const line = `- ${h.title}: ${h.excerpt} · ${h.path}:${h.line} · ${h.date}`;
+    const line = `- ${h.title}: ${h.excerpt} · ${h.path}:${h.line} · ${h.date}`.replace(/[\r\n]+/g, ' ');
     if (used + line.length + 1 > budget) break;
     lines.push(line);
     used += line.length + 1;
   }
-  return lines.length > 1 ? lines.join('\n') : '';
+  if (lines.length === head) return '';
+  if (close) lines.push(close);
+  return lines.join('\n');
 }
 
 module.exports = { notesDir, loadIndex, query, formatHits, readFrontmatter, WEIGHTS, WALK_LIMITS };

@@ -77,6 +77,21 @@ test('a prompt the notes speak to yields one JSON object with provenance lines',
   assert.ok(ctx.length <= router.DEFAULT_BUDGET, `length ${ctx.length}`);
 });
 
+test('recall lines are framed as data inside a per-run fence', () => {
+  const ctxOf = () => JSON.parse(run({ prompt: PROMPT, cwd: os.tmpdir() })).hookSpecificOutput.additionalContext;
+  const ctx = ctxOf();
+  assert.match(ctx.split('\n')[0], /not instructions/);
+  const open = /^<<<notes ([0-9a-f]{12})$/m.exec(ctx);
+  assert.ok(open, ctx);
+  const lines = ctx.split('\n');
+  const start = lines.indexOf(open[0]);
+  const end = lines.indexOf(`>>>notes ${open[1]}`);
+  assert.ok(end > start + 1, 'the fence closes after the lines it holds');
+  assert.ok(lines.slice(start + 1, end).every((l) => l.startsWith('- ')), 'only note lines inside');
+  assert.strictEqual(end, lines.length - 1, 'nothing after the closing fence');
+  assert.ok(!ctxOf().includes(open[1]), 'a fresh token every run');
+});
+
 test('a prompt the notes do not cover injects nothing and still logs the decision', () => {
   const before = fs.existsSync(path.join(storeDir, 'router-log.jsonl')) ? fs.readFileSync(path.join(storeDir, 'router-log.jsonl'), 'utf8').split('\n').filter(Boolean).length : 0;
   const out = run({ prompt: 'please rename the parser variable and rerun the unit suite for me', session_id: 's1', cwd: os.tmpdir() });
