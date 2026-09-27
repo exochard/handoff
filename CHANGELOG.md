@@ -2,6 +2,25 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.2.1 — 2026-09-27
+
+### Fixed
+
+- **The closing fence always lands.** Digest fields sit in the part of the
+  session-start payload the ceiling never trims, and a 6,000-char `goal:`
+  pushed the payload over it: the backstop cut the closing fence, the
+  withheld note and the savings line. Each digest field is capped at 400
+  chars. If the sections are at their minimum and the payload is still
+  over, whole sections are dropped, least important first and named in a
+  note, before the digest itself is cut.
+- **`/handoff-recall` writes a quote-bearing question to a `mktemp` file.**
+  The fixed `/tmp` path it named collided between parallel sessions and
+  could be created first by another user.
+- **The immutable fallback for a read-only store is narrower.** It applied
+  to any failed read-only open, `SQLITE_BUSY` included, and immutable skips
+  locking. It now needs a READONLY or CANTOPEN error and a store directory
+  nobody can write.
+
 ## handoff 3.2.0 — 2026-09-27
 
 ### Security

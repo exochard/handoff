@@ -411,7 +411,7 @@ keep it standalone, offline, and zero-dependency like the rest of the plugin.
 
 ## Versioning
 
-Handoff is `3.2.0`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
+Handoff is `3.2.1`, tracked in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`,
 and `package.json` — all three must agree (a freshness gate in `scripts/check-version-freshness.js`
 enforces it). See `CHANGELOG.md` for release history.
 
