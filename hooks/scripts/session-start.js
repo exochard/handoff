@@ -270,6 +270,37 @@ function renderSessionLog(sections) {
  * can. Nothing is dropped in silence: a shortened section keeps its
  * heading and says it was trimmed.
  */
+function sectionPriority(text) {
+  const heading = (text.match(/^## (.+)$/m) || [])[1] || '';
+  const idx = TRIM_PRIORITY.indexOf(heading.trim());
+  return idx === -1 ? TRIM_PRIORITY.length : idx;
+}
+
+/**
+ * Last resort after fitToCeiling, which never shrinks a section below its
+ * heading and a few lines: drop whole sections, least important first,
+ * then cut the kept part itself. The fences, the withheld note and the
+ * savings line are outside what this cuts, so they always land.
+ */
+function forceFit(sectionTexts, keptText, sizeOf, ceiling) {
+  let parts = sectionTexts.slice();
+  const dropped = [];
+  while (parts.length && sizeOf(parts, keptText) > ceiling) {
+    let worst = 0;
+    parts.forEach((t, i) => {
+      if (sectionPriority(t) > sectionPriority(parts[worst])
+        || (sectionPriority(t) === sectionPriority(parts[worst]) && t.length > parts[worst].length)) worst = i;
+    });
+    dropped.push(((parts[worst].match(/^## (.+)$/m) || [])[1] || 'a section').trim());
+    parts.splice(worst, 1);
+  }
+  if (dropped.length) parts.push(`[omitted to fit the injection ceiling: ${dropped.join(', ')}; read HANDOFF.md]`);
+  const note = '\n[cut to fit the injection ceiling; read HANDOFF.md]';
+  const over = sizeOf(parts, keptText) - ceiling;
+  if (over > 0) keptText = keptText.slice(0, Math.max(0, keptText.length - over - note.length)) + note;
+  return { parts, keptText };
+}
+
 function fitToCeiling(sectionTexts, ceiling, overhead) {
   const budget = ceiling - overhead;
   if (budget <= 0) return sectionTexts;
@@ -278,15 +309,9 @@ function fitToCeiling(sectionTexts, ceiling, overhead) {
   let parts = sectionTexts.slice();
   if (total(parts) <= budget) return parts;
 
-  const priorityOf = (text) => {
-    const heading = (text.match(/^## (.+)$/m) || [])[1] || '';
-    const idx = TRIM_PRIORITY.indexOf(heading.trim());
-    return idx === -1 ? TRIM_PRIORITY.length : idx;
-  };
-
   // Longest and least important first.
   const order = parts
-    .map((text, i) => ({ i, priority: priorityOf(text), length: text.length }))
+    .map((text, i) => ({ i, priority: sectionPriority(text), length: text.length }))
     .sort((a, b) => (b.priority - a.priority) || (b.length - a.length))
     .map((x) => x.i);
 
@@ -485,8 +510,8 @@ function main() {
   const token = require('crypto').randomBytes(6).toString('hex');
   const [openFence, closeFence] = digestFence(token);
   const withheldNote = withheld.length > 0 ? formatWithheldSections(withheld, filePath) : null;
-  const assemble = (sectionsText) => {
-    const parts = [marker, dataFrame(token), openFence, [...bodySections, sectionsText].join('\n\n'), closeFence];
+  const assemble = (sectionsText, keptText = bodySections.join('\n\n')) => {
+    const parts = [marker, dataFrame(token), openFence, [keptText, sectionsText].join('\n\n'), closeFence];
     if (withheldNote) parts.push('', withheldNote);
     return parts.join('\n');
   };
@@ -500,7 +525,9 @@ function main() {
   const savingsRoom = 2 + formatSavingsLine(ceiling, onDiskChars).length + 2;
   const framingOverhead = assemble('').length + savingsRoom;
   const fitted = fitToCeiling(sectionTexts, ceiling, framingOverhead);
-  const text = assemble(fitted.join('\n\n'));
+  const sizeOf = (parts, kept) => assemble(parts.join('\n\n'), kept).length + savingsRoom;
+  const { parts, keptText } = forceFit(fitted, bodySections.join('\n\n'), sizeOf, ceiling);
+  const text = assemble(parts.join('\n\n'), keptText);
 
   // finish() still asserts the ceiling on the finished string: it is a
   // promise about what lands in context, so it holds unconditionally.

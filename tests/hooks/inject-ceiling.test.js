@@ -199,4 +199,31 @@ test('a 200-char project path still fits by measurement, fence intact', () => {
   }
 });
 
+// Digest fields sit in the always-kept part of the payload. A 6,000-char
+// goal once pushed the payload past the ceiling, and the backstop cut the
+// closing fence, the withheld note and the savings line.
+function digestWith(fields) {
+  return '---\n' + Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join('\n') + '\n---\n\n'
+    + bloated().slice(FRONTMATTER.length);
+}
+
+for (const [name, fields] of [
+  ['a 6,000-char goal', { schema_version: 1, status: 'in-progress', goal: 'g'.repeat(6000) }],
+  ['every digest field at 6,000 chars', {
+    schema_version: 1, project: 'p'.repeat(6000), status: 's'.repeat(6000), branch: 'b'.repeat(6000),
+    goal: 'g'.repeat(6000), next_step: 'n'.repeat(6000), last_updated: 'u'.repeat(6000),
+  }],
+]) {
+  test(`${name}: the closing fence, withheld note and savings line always land`, () => {
+    for (const ceiling of ['4000', '2500']) {
+      const context = inject(repoWith(digestWith(fields)), { HANDOFF_MAX_INJECT_CHARS: ceiling });
+      assert.ok(context.length <= Number(ceiling), `injected ${context.length} chars at ${ceiling}`);
+      assert.match(context, /--- end HANDOFF\.md digest \(fence [0-9a-f]+\) ---/, `closing fence at ${ceiling}`);
+      assert.match(context, /Not shown this run/, `withheld note at ${ceiling}`);
+      assert.match(context, /Injected \d+ chars/, `savings line at ${ceiling}`);
+      assert.ok(!context.includes('g'.repeat(401)), 'a digest field is capped');
+    }
+  });
+}
+
 process.exit(failures === 0 ? 0 : 1);

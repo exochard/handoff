@@ -29,20 +29,28 @@ const MARKER_PARTIAL = '[handoff:session-start] partial body injected (some sect
 const MARKER_LEGACY = '[handoff:session-start] legacy format injected (no digest found)';
 
 function shortSha(sha) {
-  return sha ? sha.slice(0, 8) : '(none)';
+  return sha ? String(sha).slice(0, 8) : '(none)';
+}
+
+// Digest values come from the file and sit in the part of the payload the
+// ceiling never trims, so each is bounded here.
+const DIGEST_FIELD_MAX = 400;
+function clip(value) {
+  const text = String(value);
+  return text.length > DIGEST_FIELD_MAX ? text.slice(0, DIGEST_FIELD_MAX - 1) + '…' : text;
 }
 
 function formatDigestBlock(digest) {
   const lines = [
     'HANDOFF digest:',
-    `  project: ${digest.project || '(unnamed)'}`,
-    `  status: ${digest.status || '(unspecified)'}`,
-    `  branch: ${digest.branch || 'N/A'}`,
+    `  project: ${clip(digest.project || '(unnamed)')}`,
+    `  status: ${clip(digest.status || '(unspecified)')}`,
+    `  branch: ${clip(digest.branch || 'N/A')}`,
     `  commit: ${shortSha(digest.commit_sha)}`,
-    `  goal: ${digest.goal || '(none recorded)'}`,
-    `  next step: ${digest.next_step || '(none recorded)'}`,
-    `  blockers: ${digest.blockers_count != null ? digest.blockers_count : '(unknown)'}`,
-    `  last updated: ${digest.last_updated || '(unknown)'}`,
+    `  goal: ${clip(digest.goal || '(none recorded)')}`,
+    `  next step: ${clip(digest.next_step || '(none recorded)')}`,
+    `  blockers: ${clip(digest.blockers_count != null ? digest.blockers_count : '(unknown)')}`,
+    `  last updated: ${clip(digest.last_updated || '(unknown)')}`,
   ];
   return lines.join('\n');
 }
@@ -50,7 +58,7 @@ function formatDigestBlock(digest) {
 function formatDriftWarning(digest, actualBranch, actualSha, commitsAheadOrNull) {
   const parts = ['DRIFT WARNING: recorded state no longer matches the working tree.'];
   if (digest.branch && actualBranch && digest.branch !== actualBranch) {
-    parts.push(`  recorded branch: ${digest.branch} — actual branch: ${actualBranch}`);
+    parts.push(`  recorded branch: ${clip(digest.branch)} — actual branch: ${clip(actualBranch)}`);
   }
   if (digest.commit_sha && actualSha && digest.commit_sha !== actualSha) {
     if (commitsAheadOrNull === null) {
