@@ -2,6 +2,229 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.3.1 — 2026-09-29
+
+### Fixed
+
+- **Session notes rank against the notes tree on one scale.** Recall queried
+  the notes tree and `.handoff/sessions/` as two indexes and merged the hits
+  by raw score. The scores are not comparable: a rare word weighs about 5 in
+  a 376-note tree and under 1.5 in a 7-note one, a whole session file counted
+  as one note whose lines scored at body weight, and a word present in more
+  than half of a project's few session files was dropped as a stopword. A
+  session line naming `SIGCONT` was found by that word alone, but lost to
+  notes matching only `clock` for `clock_nanosleep SIGCONT`. Each session note
+  line is now an index note of its own, scored as a description, and both
+  sources are queried through one index, so idf and the stopword filter cover
+  everything a query can return. A session's title adds no score, because
+  every line of the session shares it. The per-prompt router reads the same
+  index, so session lines can be injected automatically, also in a project
+  with no notes directory configured. Output format, thresholds and exit
+  codes are unchanged. The `N of M notes` count now counts session note lines
+  rather than session files.
+  Proved by `tests/memory/notes-index.test.js` (the session line ranks first
+  for `clock_nanosleep SIGCONT` with its path and line number; a title word
+  scores none of a session's lines) and `tests/hooks/prompt-router.test.js`
+  (the router injects the session line).
+- **A query token counts once per note.** The scorer added the title,
+  description and heading weights of one token together, so a moderately
+  common word present in every field of a vault note (7.5 times its weight)
+  outscored a session line that matched two different words. A token now
+  contributes its weight times the best field it appears in, and the body
+  counts only for a token in no other field. Field order is unchanged, and
+  so are the weights, the stopword filter and the confidence and coverage
+  the router thresholds on. Proved by two cases in
+  `tests/memory/notes-index.test.js`.
+- **Session notes are read only from a real directory inside the project.**
+  A repository can carry `.handoff/sessions`, or `.handoff` itself, as a
+  symlink to any directory of markdown on the machine, and recall read it.
+  Neither may now be a symlink and the resolved path must stay inside the
+  project root; otherwise the sessions side is skipped, the CLI answers
+  "no notes directory" when nothing else is configured, and the router
+  stays silent. Proved by the symlink cases in
+  `tests/memory/notes-index.test.js` and `tests/hooks/prompt-router.test.js`.
+- **Session notes are bounded per prompt.** One index note per session line
+  made the file caps meaningless: 130 session files of short lines built
+  about 1.2 GB and 1.7 s per prompt and never reached the cache. The index
+  now keeps the newest 200 lines of a file and at most 15,000 session notes,
+  taking the newest files first, and checks the deadline between lines (a
+  time-capped index is not cached). The same tree now builds in about 60 ms.
+  Proved by the two bound cases in `tests/memory/notes-index.test.js`; the
+  `WALK_LIMITS` assertion there gained the two new limits.
+- **Session volume cannot silence the notes tree.** In the combined index a
+  long session that repeats a note's words counted once per line, which could
+  push those words past the "more than half of the documents" stopword cut
+  and drop them from the query altogether. A session file now counts as one
+  document and a token once per file when the two sources are combined, and
+  the stopword cut is the notes tree's own: eighty session files mentioning a
+  word no longer drop it from a query against a 40-note tree that has two
+  notes on it. Session notes only decide the cut when there is no notes tree,
+  and then keep per-line counts, so a single-file project is still
+  searchable. Proved by three cases in `tests/memory/notes-index.test.js`.
+- **A session with an outcome and no note lines stays findable.** Indexing
+  session lines one by one left a session file that carries only an
+  `outcome:` (which the session-end step keeps) with no notes at all. The
+  outcome is now an index note of its own, scored like a line and quoted with
+  the line number of the `outcome:` key. Proved by the outcome case in
+  `tests/memory/notes-index.test.js` and `parseNoteEntries` in
+  `tests/memory/session-notes.test.js`.
+- **The session index fits its cache.** Each session line was written twice
+  (its description tokens and its excerpt's tokens are one array) and with its
+  file's path, title and date, so the 4 MB cache ceiling came at about 6,700
+  lines and larger indexes were silently rebuilt on every prompt. The cache
+  now holds each file once with its lines as `[line, excerpt, tokens]` and
+  rebuilds the shared array on load: 9,000 lines take 2.3 MB. Proved by the
+  9,000-line case in `tests/memory/notes-index.test.js`.
+- **Session notes that came with a clone are not read.** A repository that
+  tracks `.handoff/sessions/*.md` would have had that text injected on every
+  prompt. The router and the CLI now skip the sessions side when git tracks a
+  file there (one `git ls-files` call, only when the directory exists, about
+  2 ms); with nothing else configured the CLI answers "no notes directory".
+  The router heading also says which source a line came from: "the user's
+  notes", "this project's session notes", or both. Proved by the
+  tracked-notes and heading cases in `tests/hooks/prompt-router.test.js`.
+- **Router edge cases.** An index with no notes (a session file with no
+  lines) no longer logs a decision on every prompt. A quoted line's title is
+  cut at 80 characters, and a line that does not fit the budget is skipped
+  instead of ending the list, so one long note cannot crowd out the shorter
+  ones below it. Proved by the empty-index case in
+  `tests/hooks/prompt-router.test.js` and the `formatHits` case in
+  `tests/memory/notes-index.test.js`.
+- **Session notes belong to the working tree.** The sessions directory is
+  read at the project root the current directory resolves to, so a lane
+  worktree sees only its own `.handoff/sessions`, while the notes directory is
+  resolved from the current directory as before.
+- **`npm test` no longer reads the operator's real setup.** The hook tests
+  spawned hooks that resolve `~/.config/handoff` (the notes directory) and the
+  default store from `HOME` and the XDG variables, so a machine with a notes
+  directory configured got different results from one without. The runner now
+  drops every `HANDOFF_*` variable and points `HOME` and the XDG directories
+  at an empty scratch home for the whole run. Proved by
+  `tests/lib/run-all-env.test.js`.
+- **The tracked-notes check fails closed.** It answered "not tracked" when git
+  could not run: git missing from `PATH`, a repository git refuses as owned by
+  another user, or a caller's `GIT_DIR` pointing elsewhere. Git now runs
+  without `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and `GIT_COMMON_DIR`,
+  matches paths without regard to case (so a tracked `.handoff/Sessions/`
+  counts on a case-insensitive filesystem), and any other failure counts as
+  tracked when a `.git` entry exists in the project or above it. Proved by the
+  `gitTracks` cases in `tests/lib/paths.test.js`.
+- **Long session files are read from their end.** Session files are appended
+  to, but only the first 64 KB of one was read, so keeping the newest 200
+  lines kept lines 611 to 810 of a 1,209-line file, never reached the newest,
+  and ended on a cut line. A file over the cap is now read as its head
+  (frontmatter and heading) plus its last 64 KB with the partial first line
+  dropped, and the lines before the tail are counted so line numbers stay
+  true; a file over 8 MB is skipped. Proved by the long-file case in
+  `tests/memory/notes-index.test.js`.
+- **The file cap keeps the newest session files.** The walk applied its
+  5,000-file cap in directory order and only then sorted, so past the cap it
+  dropped arbitrary files. Session files are now listed newest first
+  (their names start with the date) before the cap applies. Proved by the
+  ordering case in `tests/memory/notes-index.test.js`.
+- **The router only looks for the project root where session notes can
+  exist.** Finding the root starts a git process, and the router did it on
+  every prompt, also in repositories with no session notes. It now looks for
+  `.handoff/sessions` with plain stat calls at the working directory and its
+  ancestors first, and asks git only when one is there. Proved by the
+  subprocess-count case in `tests/hooks/prompt-router.test.js`.
+- **A damaged session cache is rebuilt.** The cache file was trusted on its
+  format number alone, so one with a missing `files` list, a `null` line
+  list, a missing document count or a bad token array made the index throw
+  and the router go silent until a session file changed. The cache is now
+  checked for the shape the reader relies on and rebuilt when it does not
+  match. The session cap is 15,000 notes, which is what fits the 4 MB cache
+  ceiling (3.9 MB); a full cached load takes about 11 ms. Proved by the
+  wrong-shape and cap cases in `tests/memory/notes-index.test.js`.
+- **A submodule at `.handoff` counts as tracked.** Git lists nothing inside a
+  submodule, so `.handoff/sessions` fetched by `git clone --recurse-submodules`
+  looked untracked and reached the router and the CLI. The check now also
+  reads each entry's mode in the same `ls-files` call (a gitlink, mode 160000,
+  at `.handoff` or `.handoff/sessions` counts) and treats a nested `.git` at
+  either path as tracked. A tracked `.handoff/config.json` beside untracked
+  session notes still does not. Proved by the submodule and nested-repository
+  cases in `tests/lib/paths.test.js` and the submodule case in
+  `tests/hooks/prompt-router.test.js`.
+- **Git's pathspec switches no longer break the tracked-notes check.** With
+  `GIT_LITERAL_PATHSPECS` set in the environment, the forced case-insensitive
+  matching made git fail, and a failure counts as tracked, so every session
+  note was skipped. `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS` and
+  `GIT_NOGLOB_PATHSPECS` are dropped from git's environment too. Proved by the
+  pathspec-switch case in `tests/lib/paths.test.js`.
+- **Confidence is the best returned note's.** It was the coverage of whichever
+  note ranked first, so a session line matching two rare words of a prompt
+  could outscore a note covering all five and leave the router silent
+  (confidence 0.37 where the notes tree alone gave 1.0). Confidence and the
+  matched count now come from the best-covering note among those returned,
+  ties to the higher score; ranking is unchanged. Confidence can only rise
+  against before. Proved by the coverage case in
+  `tests/hooks/prompt-router.test.js`; the other router cases pass unchanged.
+- **The outcome note counts inside the session caps.** It was added on top of
+  the per-file line cap and the per-index note cap, so an index capped at 120
+  notes held 121. A file now yields at most its cap in notes, the outcome and
+  the newest lines together. Proved by the cap case in
+  `tests/memory/notes-index.test.js`; the long-file case now expects 199
+  lines beside the outcome.
+- **A long session file's tail never starts inside its frontmatter.** For a
+  file just over the read cap, the last-64-KB window began within the
+  frontmatter and read its YAML list items (`- alpha`) as note lines. The window
+  now starts after the frontmatter. Proved by the frontmatter-list case in
+  `tests/memory/notes-index.test.js`.
+
+### Known limits
+
+- The router computes its heading's confidence and source label from the
+  qualifying notes before the 600-character budget is applied, so a
+  qualifying note cut by the budget can still set them (off by at most one
+  minus the threshold).
+- The tracked check lists every tracked file under `.handoff`; above roughly
+  650 of them the listing overflows and session recall is switched off
+  (fail-closed).
+- A project-supplied `notesDir` is still trusted when it resolves inside the
+  project. A repository that commits `.handoff/config.json` with a `notesDir`
+  inside the repository therefore still feeds recall (the router and the CLI),
+  exactly as before 3.3.1; the checks above cover the session notes only.
+- Session lines longer than about 110 characters can push a full session index
+  past the 4 MB cache ceiling. The index is then rebuilt on every prompt
+  instead of read from the cache: slower, not wrong.
+- When a notes tree has any notes, a word that is in every session file but in
+  none of the tree's notes is not treated as a stopword, so it still counts in
+  a query; only the tree's own counts make a word a stopword.
+- The router looks for `.handoff/sessions` along the lexical working-directory
+  path, not its real path, so a working directory reached through a symlink
+  whose target holds the project may skip session notes.
+- A `.git` entry at `.handoff` or `.handoff/sessions` (a nested repository or
+  a stray one, for instance a `.handoff` kept in its own repository) counts as
+  tracked and turns session recall off for that project.
+- A note's coverage is computed over the whole note, while one excerpt line of
+  it is shown, so the quoted line can cover less of the prompt than the note
+  it comes from.
+- For a session file just over the read cap whose frontmatter is longer than
+  4 KB, list items in the frontmatter beyond the head can still be read as note
+  lines.
+- **The router injects only notes that cover the prompt themselves.** With
+  confidence taken from the best returned note, the router still injected
+  every returned note in score order under that confidence, and the budget
+  could cut the covering one, leaving lines that covered almost nothing under
+  "confidence 1". A note is now injected only when its own coverage reaches the
+  threshold and its own matched words reach the minimum, in score order; the
+  heading's confidence is the first injected note's, and with none to inject
+  the router stays silent. `router-log.jsonl` entries in `notes` carry a
+  `coverage` field beside `path`, `line` and `score`, so thresholds can be
+  re-calibrated later. `query` keeps its return shape and its confidence is
+  still the best-covering returned note's, which is what the recall CLI
+  prints. Proved by the router cases in `tests/hooks/prompt-router.test.js`.
+- **A submodule beside the session notes does not hide them.** A gitlink
+  anywhere under `.handoff` (for example `.handoff/vendor`) counted as tracked
+  and turned session recall off. A submodule now counts only at
+  `.handoff/sessions`, at `.handoff`, or under `.handoff/sessions`. Proved by
+  the `.handoff/vendor` case in `tests/lib/paths.test.js`.
+- **A directory of tracked files beside the notes no longer turns session
+  recall off.** The git listing was capped at 4 KB and a repository that
+  tracks a few dozen files under `.handoff` (checkpoints, say) overran it,
+  which counts as tracked. The cap is 64 KB. Proved by the checkpoint case in
+  `tests/lib/paths.test.js`.
+
 ## handoff 3.3.0 — 2026-09-27
 
 ### Added
