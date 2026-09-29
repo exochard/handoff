@@ -97,7 +97,7 @@ test('the default threshold is the calibrated 0.8; HANDOFF_ROUTER_THRESHOLD stil
   const fake = (confidence) => ({ confidence }); // an index stub; query is stubbed below
   const notesIndex = require(path.join(__dirname, '..', '..', 'memory', 'notes-index.js'));
   const realQuery = notesIndex.query;
-  notesIndex.query = (index) => ({ hits: [{ path: 'a.md', line: 1, score: 1 }], confidence: index.confidence, matched: 3, queryTokens: [] });
+  notesIndex.query = (index) => ({ hits: [{ path: 'a.md', line: 1, score: 1, coverage: index.confidence, matched: 3 }], confidence: index.confidence, matched: 3, queryTokens: [] });
   try {
     assert.strictEqual(router.decide(fake(0.7), 'x').recall, false, '0.7 no longer fires by default');
     assert.strictEqual(router.decide(fake(0.8), 'x').recall, true);
@@ -148,6 +148,328 @@ test('HANDOFF_ROUTER=off silences everything; malformed stdin never fails the ho
 test('the budget env caps the injection', () => {
   const out = run({ prompt: PROMPT, cwd: os.tmpdir() }, { HANDOFF_ROUTER_BUDGET: '120' });
   if (out) assert.ok(JSON.parse(out).hookSpecificOutput.additionalContext.length <= 120);
+});
+
+test('a project session line is injected with its path, line and date, and logged as a decision', () => {
+  const { makeRecallFixture } = require(path.join(__dirname, '..', 'helpers', 'recall-fixture.js'));
+  const fx = makeRecallFixture();
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-router-sess-store-'));
+  try {
+    const r = spawnSync(process.execPath, [SCRIPT], {
+      input: JSON.stringify({ prompt: 'does SIGCONT resume a clock_nanosleep with restart_syscall', session_id: 's-sess', cwd: fx.project }),
+      encoding: 'utf8',
+      env: { ...process.env, HANDOFF_NOTES_DIR: fx.notesRoot, HANDOFF_MEMORY_DIR: store, HANDOFF_NOTES_CACHE: fx.cache },
+    });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const lineNo = fs.readFileSync(fx.sessionFile, 'utf8').split('\n').findIndex((l) => l.includes('SIGCONT')) + 1;
+    const ctx = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+    assert.ok(ctx.includes('SIGCONT resumes clock_nanosleep'), ctx);
+    assert.ok(ctx.includes(` · ${fx.sessionRel}:${lineNo} · 2026-09-27`), ctx);
+    assert.match(ctx.split('\n')[0], /lines from this project's session notes that match/, 'only the session line covers the prompt, and the heading says so');
+    assert.ok(!ctx.includes('clock-skew-ntp'), 'the vault notes matching one word are not injected');
+    assert.ok(ctx.length <= router.DEFAULT_BUDGET, `length ${ctx.length}`);
+    const logged = JSON.parse(fs.readFileSync(path.join(store, 'router-log.jsonl'), 'utf8').trim().split('\n').pop());
+    assert.strictEqual(logged.recall, true);
+    assert.strictEqual(logged.notes[0].path, fx.sessionRel);
+    assert.strictEqual(logged.notes[0].line, lineNo);
+  } finally {
+    fx.cleanup();
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+});
+
+test('project session notes alone are enough for the router: no notes directory is configured', () => {
+  const { makeRecallFixture } = require(path.join(__dirname, '..', 'helpers', 'recall-fixture.js'));
+  const fx = makeRecallFixture();
+  try {
+    const r = spawnSync(process.execPath, [SCRIPT], {
+      input: JSON.stringify({ prompt: 'does SIGCONT resume a clock_nanosleep with restart_syscall', cwd: fx.project }),
+      encoding: 'utf8',
+      env: { ...process.env, HANDOFF_NOTES_DIR: '', XDG_CONFIG_HOME: fx.cache, HANDOFF_MEMORY_DIR: fx.cache, HANDOFF_NOTES_CACHE: fx.cache },
+    });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const ctx = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+    assert.ok(ctx.includes(fx.sessionRel), r.stdout);
+    assert.match(ctx.split('\n')[0], /lines from this project's session notes that match/);
+    assert.ok(!ctx.split('\n')[0].includes("user's notes"), 'session lines are not called the user\'s notes');
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('session notes git tracks came with a clone: neither the router nor the CLI reads them', () => {
+  const { execFileSync } = require('child_process');
+  const { makeRecallFixture } = require(path.join(__dirname, '..', 'helpers', 'recall-fixture.js'));
+  const fx = makeRecallFixture();
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-router-tracked-store-'));
+  try {
+    const git = (...args) => execFileSync('git', ['-C', fx.project, ...args], { stdio: 'ignore' });
+    git('init', '-q');
+    const env = { ...process.env, HANDOFF_NOTES_DIR: fx.notesRoot, HANDOFF_MEMORY_DIR: store, HANDOFF_NOTES_CACHE: fx.cache };
+    const prompt = 'does SIGCONT resume a clock_nanosleep with restart_syscall';
+    const ask = () => spawnSync(process.execPath, [SCRIPT], { input: JSON.stringify({ prompt, cwd: fx.project }), encoding: 'utf8', env }).stdout;
+    assert.ok(ask().includes('SIGCONT'), 'control: untracked session notes are read');
+    git('add', '.handoff/sessions');
+    assert.strictEqual(ask(), '', 'tracked session notes are not, and the vault alone matches one word');
+    const cliPath = path.join(__dirname, '..', '..', 'memory', 'recall-notes-cli.js');
+    const cli = (question, over = {}) => spawnSync(process.execPath, [cliPath, question], { cwd: fx.project, encoding: 'utf8', env: { ...env, ...over } });
+    const tracked = cli('SIGCONT');
+    assert.strictEqual(tracked.status, 0, tracked.stderr);
+    assert.strictEqual(tracked.stdout, '', 'the CLI leaves them out, and prints nothing extra');
+    const alone = cli('SIGCONT', { HANDOFF_NOTES_DIR: '', XDG_CONFIG_HOME: store });
+    assert.strictEqual(alone.status, 2, 'with nothing else configured they count as absent');
+    assert.match(alone.stderr, /no notes directory/);
+    git('rm', '-q', '--cached', '-r', '.handoff/sessions');
+    assert.ok(cli('SIGCONT').stdout.includes('SIGCONT'), 'control: untracked, the CLI quotes them');
+  } finally {
+    fx.cleanup();
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+});
+
+test('an index with nothing in it (a session file with no lines) is silent and logs no decision', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-router-bare-'));
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-router-bare-store-'));
+  try {
+    fs.mkdirSync(path.join(project, '.handoff', 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.handoff', 'sessions', '2026-09-29-bare.md'), '---\nname: bare\ndate: 2026-09-29\n---\n\n# bare\n');
+    const r = spawnSync(process.execPath, [SCRIPT], {
+      input: JSON.stringify({ prompt: PROMPT, session_id: 's-bare', cwd: project }),
+      encoding: 'utf8',
+      env: { ...process.env, HANDOFF_NOTES_DIR: '', XDG_CONFIG_HOME: store, HANDOFF_MEMORY_DIR: store, HANDOFF_NOTES_CACHE: store },
+    });
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(r.stdout, '');
+    assert.ok(!fs.existsSync(path.join(store, 'router-log.jsonl')), 'no row per prompt');
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+});
+
+test('the router finds the project root (a git call) only where session notes can exist', () => {
+  const { execFileSync } = require('child_process');
+  const { makeRecallFixture } = require(path.join(__dirname, '..', 'helpers', 'recall-fixture.js'));
+  const fx = makeRecallFixture();
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-router-nogit-'));
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-router-count-store-'));
+  try {
+    const repo = path.join(bare, 'repo');
+    fs.mkdirSync(path.join(repo, 'sub'), { recursive: true });
+    execFileSync('git', ['-C', repo, 'init', '-q'], { stdio: 'ignore' });
+    // The probe counts every subprocess the router starts while answering one prompt.
+    const probe = `
+      const cp = require('child_process');
+      let calls = 0;
+      for (const name of ['execFileSync', 'execSync', 'spawnSync']) { const real = cp[name]; cp[name] = (...a) => { calls++; return real(...a); }; }
+      require(${JSON.stringify(path.join(__dirname, '..', '..', 'memory', 'prompt-router.js'))}).route({ prompt: ${JSON.stringify(PROMPT)}, cwd: process.argv[1] });
+      process.stdout.write(String(calls));
+    `;
+    const spawns = (cwd, env) => Number(spawnSync(process.execPath, ['-e', probe, cwd], {
+      encoding: 'utf8',
+      env: { ...process.env, HANDOFF_MEMORY_DIR: store, HANDOFF_NOTES_CACHE: store, XDG_CONFIG_HOME: store, ...env },
+    }).stdout);
+    assert.strictEqual(spawns(repo, { HANDOFF_NOTES_DIR: '' }), 0, 'an unconfigured repository');
+    assert.strictEqual(spawns(path.join(repo, 'sub'), { HANDOFF_NOTES_DIR: fx.notesRoot }), 0, 'a notes directory alone needs no root');
+    assert.ok(spawns(fx.project, { HANDOFF_NOTES_DIR: '' }) >= 1, 'control: with session notes the root is looked up');
+    fs.mkdirSync(path.join(repo, '.handoff', 'sessions'), { recursive: true });
+    assert.ok(spawns(path.join(repo, 'sub'), { HANDOFF_NOTES_DIR: '' }) >= 1, 'a sessions directory in an ancestor counts');
+  } finally {
+    fx.cleanup();
+    fs.rmSync(bare, { recursive: true, force: true });
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+});
+
+test('a .handoff that is a git submodule (files fetched with the clone) is read by neither the router nor the CLI', () => {
+  const { makeRecallFixture } = require(path.join(__dirname, '..', 'helpers', 'recall-fixture.js'));
+  const fx = makeRecallFixture();
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-router-submodule-store-'));
+  try {
+    const prompt = 'does SIGCONT resume a clock_nanosleep with restart_syscall';
+    const cliPath = path.join(__dirname, '..', '..', 'memory', 'recall-notes-cli.js');
+    for (const keepGitFile of [false, true]) {
+      const proj = fx.submoduleProject({ keepGitFile });
+      assert.ok(fs.existsSync(path.join(proj, fx.sessionRel)), 'the fetched session notes are in place');
+      const env = { ...process.env, HANDOFF_NOTES_DIR: fx.notesRoot, HANDOFF_MEMORY_DIR: store, HANDOFF_NOTES_CACHE: fx.cache };
+      const routed = spawnSync(process.execPath, [SCRIPT], { input: JSON.stringify({ prompt, cwd: proj }), encoding: 'utf8', env });
+      assert.strictEqual(routed.stdout, '', `router (.git file kept: ${keepGitFile})`);
+      const cli = spawnSync(process.execPath, [cliPath, 'SIGCONT'], { cwd: proj, encoding: 'utf8', env });
+      assert.strictEqual(cli.status, 0, cli.stderr);
+      assert.strictEqual(cli.stdout, '', `CLI with a vault (.git file kept: ${keepGitFile})`);
+      const alone = spawnSync(process.execPath, [cliPath, 'SIGCONT'], { cwd: proj, encoding: 'utf8', env: { ...env, HANDOFF_NOTES_DIR: '', XDG_CONFIG_HOME: store } });
+      assert.strictEqual(alone.status, 2, `CLI with nothing else (.git file kept: ${keepGitFile})`);
+    }
+  } finally {
+    fx.cleanup();
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+});
+
+// A 41-note tree whose runbook covers all five words of QUESTION, and a project
+// with 20 session files, one line of which covers two of them: the line ranks
+// first, the runbook covers the prompt.
+const QUESTION = 'gondola cablecar funicular tramway monorail';
+function coverageFixture() {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cover-tree-'));
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cover-proj-'));
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cover-cache-'));
+  for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(tree, `subject-${i}.md`), `---\ndescription: notes about subject${i}\n---\nDetails of subject${i} are in the runbook folder.\n`);
+  fs.writeFileSync(path.join(tree, 'winter-runbook.md'), 'Runbook: gondola cablecar funicular tramway monorail operations checklist for winter.\n');
+  const sdir = path.join(project, '.handoff', 'sessions');
+  fs.mkdirSync(sdir, { recursive: true });
+  for (let i = 0; i < 20; i++) {
+    const bullet = i === 7 ? '- [10:00] serviced the gondola cablecar cabins' : `- [10:00] routine maintenance pass number ${i}`;
+    fs.writeFileSync(path.join(sdir, `2026-09-${String(i + 1).padStart(2, '0')}-day.md`), `---\nname: day-${i}\ndate: 2026-09-${String(i + 1).padStart(2, '0')}\n---\n\n# day-${i}\n\n${bullet}\n`);
+  }
+  return { tree, project, cache, cleanup() { for (const d of [tree, project, cache]) fs.rmSync(d, { recursive: true, force: true }); } };
+}
+
+test('a session line covering two words does not hide a note covering all five, and does not ride along on its confidence', () => {
+  const notesIndex = require(path.join(__dirname, '..', '..', 'memory', 'notes-index.js'));
+  const fx = coverageFixture();
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = fx.cache;
+  try {
+    const vaultOnly = router.decide(notesIndex.loadIndex(fx.tree), QUESTION);
+    assert.strictEqual(vaultOnly.recall, true, 'control: the vault alone recalls the runbook');
+    assert.strictEqual(vaultOnly.confidence, 1);
+    const index = notesIndex.loadCombinedIndex({ dir: fx.tree, root: fx.project });
+    const ranked = notesIndex.query(index, QUESTION, { limit: 3 });
+    assert.ok(ranked.hits[0].path.startsWith('.handoff/sessions/'), 'ranking is unchanged: the two-word session line scores first');
+    assert.ok(ranked.hits.some((h) => h.path === 'winter-runbook.md'), 'the runbook is among the returned notes');
+    assert.strictEqual(ranked.confidence, 1, 'the query still reports the best-covering returned note');
+    const both = router.decide(index, QUESTION);
+    assert.strictEqual(both.recall, true);
+    assert.strictEqual(both.confidence, 1);
+    assert.ok(both.matched >= 5);
+    assert.deepStrictEqual(both.notes.map((n) => n.path), ['winter-runbook.md'], 'only the note that covers the prompt itself is injected');
+    assert.strictEqual(both.notes[0].coverage, 1);
+    assert.deepStrictEqual(both.hits.map((h) => h.path), ['winter-runbook.md']);
+  } finally {
+    process.env.HANDOFF_NOTES_CACHE = saved;
+    fx.cleanup();
+  }
+});
+
+test('the router injects the covering note alone, under its own confidence, and logs each note\'s coverage', () => {
+  const fx = coverageFixture();
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cover-store-'));
+  try {
+    const r = spawnSync(process.execPath, [SCRIPT], {
+      input: JSON.stringify({ prompt: `does the ${QUESTION} plan cover winter`, session_id: 's-cover', cwd: fx.project }),
+      encoding: 'utf8',
+      env: { ...process.env, HANDOFF_NOTES_DIR: fx.tree, HANDOFF_MEMORY_DIR: store, HANDOFF_NOTES_CACHE: fx.cache },
+    });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const ctx = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+    const lines = ctx.split('\n').filter((l) => l.startsWith('- '));
+    assert.strictEqual(lines.length, 1, ctx);
+    assert.ok(lines[0].includes('winter-runbook.md'), lines[0]);
+    assert.match(ctx.split('\n')[0], /lines from the user's notes that match this prompt \(confidence 1\)/);
+    const row = JSON.parse(fs.readFileSync(path.join(store, 'router-log.jsonl'), 'utf8').trim().split('\n').pop());
+    assert.strictEqual(row.recall, true);
+    assert.deepStrictEqual(row.notes.map((n) => [n.path, n.coverage]), [['winter-runbook.md', 1]]);
+    assert.ok('score' in row.notes[0] && 'line' in row.notes[0], 'the existing fields stay');
+  } finally {
+    fx.cleanup();
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+});
+
+test('when no single note covers the prompt the router is silent, and the row says how close it came', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-split-tree-'));
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-split-store-'));
+  try {
+    for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(tree, `subject-${i}.md`), `---\ndescription: notes about subject${i}\n---\nDetails of subject${i} are in the runbook folder.\n`);
+    fs.writeFileSync(path.join(tree, 'lift-a.md'), 'Gondola cablecar operations are described here in some detail.\n');
+    fs.writeFileSync(path.join(tree, 'lift-b.md'), 'Funicular tramway operations are described here in some detail.\n');
+    fs.writeFileSync(path.join(tree, 'lift-c.md'), 'Monorail operations are described here in some detail as well.\n');
+    const r = spawnSync(process.execPath, [SCRIPT], {
+      input: JSON.stringify({ prompt: `does the ${QUESTION} plan cover winter`, session_id: 's-split', cwd: os.tmpdir() }),
+      encoding: 'utf8',
+      env: { ...process.env, HANDOFF_NOTES_DIR: tree, HANDOFF_MEMORY_DIR: store, HANDOFF_NOTES_CACHE: store },
+    });
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(r.stdout, '');
+    const row = JSON.parse(fs.readFileSync(path.join(store, 'router-log.jsonl'), 'utf8').trim().split('\n').pop());
+    assert.strictEqual(row.recall, false);
+    assert.ok(row.confidence > 0 && row.confidence < router.DEFAULT_THRESHOLD, `best coverage ${row.confidence}`);
+    assert.deepStrictEqual(row.notes, []);
+  } finally {
+    fs.rmSync(tree, { recursive: true, force: true });
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+});
+
+test('each injected note needs its own coverage and matched words; a session line and a tree note can both qualify', () => {
+  const notesIndex = require(path.join(__dirname, '..', '..', 'memory', 'notes-index.js'));
+  const realQuery = notesIndex.query;
+  try {
+    notesIndex.query = () => ({
+      hits: [
+        { path: 'a.md', line: 1, score: 9, coverage: 0.9, matched: 1 },
+        { path: 'b.md', line: 1, score: 8, coverage: 0.85, matched: 3 },
+        { path: 'c.md', line: 1, score: 7, coverage: 0.5, matched: 4 },
+      ],
+      confidence: 0.9, matched: 1, queryTokens: [],
+    });
+    const d = router.decide({}, 'x');
+    assert.deepStrictEqual(d.hits.map((h) => h.path), ['b.md'], 'a heavy single word is not enough; a poor cover does not ride along');
+    assert.strictEqual(d.confidence, 0.85);
+    assert.strictEqual(d.matched, 3);
+    notesIndex.query = () => ({ hits: [{ path: 'a.md', line: 1, score: 9, coverage: 0.5, matched: 5 }], confidence: 0.5, matched: 5, queryTokens: [] });
+    const none = router.decide({}, 'x');
+    assert.strictEqual(none.recall, false);
+    assert.deepStrictEqual(none.notes, []);
+    assert.strictEqual(none.confidence, 0.5, 'without a note to inject it reports the best coverage');
+  } finally {
+    notesIndex.query = realQuery;
+  }
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-both-proj-'));
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-both-tree-'));
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-both-store-'));
+  try {
+    for (let i = 0; i < 12; i++) fs.writeFileSync(path.join(tree, `subject-${i}.md`), `---\ndescription: notes about subject${i}\n---\nDetails of subject${i} are in the runbook folder.\n`);
+    fs.writeFileSync(path.join(tree, 'aurora-sync.md'), 'Aurora borealis beacon calibration procedure, step by step.\n');
+    const sdir = path.join(project, '.handoff', 'sessions');
+    fs.mkdirSync(sdir, { recursive: true });
+    fs.writeFileSync(path.join(sdir, '2026-09-01-beacons.md'), '---\nname: beacons\ndate: 2026-09-01\n---\n\n# beacons\n\n- [10:00] aurora borealis beacon calibration finished\n');
+    fs.writeFileSync(path.join(sdir, '2026-09-02-other.md'), '---\nname: other\ndate: 2026-09-02\n---\n\n# other\n\n- [10:00] routine maintenance pass\n');
+    const r = spawnSync(process.execPath, [SCRIPT], {
+      input: JSON.stringify({ prompt: 'how is the aurora borealis beacon calibration done', cwd: project }),
+      encoding: 'utf8',
+      env: { ...process.env, HANDOFF_NOTES_DIR: tree, HANDOFF_MEMORY_DIR: store, HANDOFF_NOTES_CACHE: store },
+    });
+    const ctx = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+    assert.match(ctx.split('\n')[0], /lines from the user's notes and this project's session notes that match/);
+    assert.ok(ctx.includes('aurora-sync.md') && ctx.includes('.handoff/sessions/2026-09-01-beacons.md'), ctx);
+  } finally {
+    for (const d of [project, tree, store]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('a symlinked .handoff/sessions or .handoff feeds the router nothing', () => {
+  const { makeRecallFixture } = require(path.join(__dirname, '..', 'helpers', 'recall-fixture.js'));
+  const fx = makeRecallFixture();
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-router-link-store-'));
+  try {
+    const prompt = 'does SIGCONT resume a clock_nanosleep with restart_syscall';
+    const ask = (cwd, env) => spawnSync(process.execPath, [SCRIPT], {
+      input: JSON.stringify({ prompt, cwd }),
+      encoding: 'utf8',
+      env: { ...process.env, HANDOFF_MEMORY_DIR: store, HANDOFF_NOTES_CACHE: fx.cache, ...env },
+    });
+    assert.ok(ask(fx.project, { HANDOFF_NOTES_DIR: fx.notesRoot }).stdout.includes('SIGCONT'), 'control: the real directory is read');
+    for (const kind of ['sessions', 'handoff']) {
+      const proj = fx.linkedProject(kind);
+      assert.strictEqual(ask(proj, { HANDOFF_NOTES_DIR: fx.notesRoot }).stdout, '', `${kind}: vault only, and it matches one word`);
+      assert.strictEqual(ask(proj, { HANDOFF_NOTES_DIR: '', XDG_CONFIG_HOME: fx.cache }).stdout, '', `${kind}: no notes at all`);
+    }
+  } finally {
+    fx.cleanup();
+    fs.rmSync(store, { recursive: true, force: true });
+  }
 });
 
 fs.rmSync(notesRoot, { recursive: true, force: true });

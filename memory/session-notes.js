@@ -206,12 +206,38 @@ function ensureSessionFile(root, { sessionId, transcriptPath, now, branch } = {}
   }
 }
 
+/** Note lines of a body: `raw` is the trimmed line, `line` its 1-based
+ * number counted from `offset` lines above the body. */
+function entriesOf(body, offset) {
+  const entries = [];
+  let heading = null;
+  const lines = body.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i].trim();
+    if (raw.startsWith('- ')) entries.push({ line: offset + i + 1, raw });
+    else if (heading === null && /^#\s+\S/.test(lines[i])) heading = lines[i].replace(/^#\s+/, '');
+  }
+  return { entries, heading };
+}
+
+/** A whole session file: its frontmatter, first heading and note lines,
+ * each numbered as in the file (frontmatter counted), and `outcomeLine`, the
+ * line of the `outcome:` key (1 when there is none). The reader in
+ * notes-index.js indexes every entry, and the outcome, as a note of its own.
+ * For a file too long to read whole, `text` is its head and `tail` is
+ * `{ text, line }`, its last complete lines with the number of the first one:
+ * frontmatter and heading come from the head, the note lines from the tail. */
+function parseNoteEntries(text, tail = null) {
+  const { data, body } = parseFrontmatter(text);
+  const head = String(text).slice(0, String(text).length - body.length).split('\n');
+  const outcomeAt = head.findIndex((l) => /^outcome:/.test(l));
+  const parsed = entriesOf(body, head.length - 1);
+  const entries = tail ? entriesOf(tail.text, tail.line - 1).entries : parsed.entries;
+  return { data, heading: parsed.heading, entries, outcomeLine: outcomeAt === -1 ? 1 : outcomeAt + 1 };
+}
+
 function noteLinesOf(body) {
-  return body
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l.startsWith('- '))
-    .map((l) => l.slice(2).trim());
+  return entriesOf(body, 0).entries.map((e) => e.raw.slice(2).trim());
 }
 
 /**
@@ -328,6 +354,7 @@ module.exports = {
   ensureSessionFile,
   finalizeSession,
   listSessions,
+  parseNoteEntries,
   // exported for tests only — not part of the file-format contract
   parseFrontmatter,
 };

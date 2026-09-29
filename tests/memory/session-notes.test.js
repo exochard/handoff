@@ -324,5 +324,36 @@ test('finalizeSession: a file with an outcome but no note line is kept', () => {
   assert.strictEqual(sn.listSessions(root)[0].outcome, 'shipped it');
 });
 
+test('parseNoteEntries: note lines are numbered as in the whole file, frontmatter counted', () => {
+  const text = ['---', 'name: mods-port', 'date: 2026-09-20', '---', '', '# mods-port', '', '- [14:02] tried X, failed because Y', 'prose is not a note', '  - [15:40] settled on Z', '- not a note-'].join('\n');
+  const r = sn.parseNoteEntries(text);
+  assert.strictEqual(r.data.name, 'mods-port');
+  assert.strictEqual(r.data.date, '2026-09-20');
+  assert.strictEqual(r.heading, 'mods-port');
+  assert.deepStrictEqual(r.entries, [
+    { line: 8, raw: '- [14:02] tried X, failed because Y' },
+    { line: 10, raw: '- [15:40] settled on Z' },
+    { line: 11, raw: '- not a note-' },
+  ]);
+  for (const e of r.entries) assert.strictEqual(text.split('\n')[e.line - 1].trim(), e.raw);
+});
+
+test('parseNoteEntries: outcomeLine is the line of the outcome key, 1 without one', () => {
+  const text = ['---', 'name: x', 'outcome: shipped the loader', 'date: 2026-09-20', '---', '', '# x', ''].join('\n');
+  const r = sn.parseNoteEntries(text);
+  assert.strictEqual(r.data.outcome, 'shipped the loader');
+  assert.strictEqual(r.outcomeLine, 3);
+  assert.deepStrictEqual(r.entries, []);
+  assert.strictEqual(sn.parseNoteEntries('# t\n- [09:00] a note line\n').outcomeLine, 1);
+});
+
+test('parseNoteEntries: no frontmatter or an unterminated one counts from the first line', () => {
+  assert.deepStrictEqual(sn.parseNoteEntries('# t\n- [09:00] a note line\n').entries, [{ line: 2, raw: '- [09:00] a note line' }]);
+  const open = sn.parseNoteEntries('---\nname: x\n- [09:00] a note line\n');
+  assert.deepStrictEqual(open.data, {});
+  assert.deepStrictEqual(open.entries, [{ line: 3, raw: '- [09:00] a note line' }]);
+  assert.deepStrictEqual(sn.parseNoteEntries('').entries, []);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

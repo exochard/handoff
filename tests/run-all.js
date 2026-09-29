@@ -13,6 +13,7 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
@@ -33,7 +34,7 @@ function walk(dir, results) {
   return results;
 }
 
-function sanitizedEnv() {
+function sanitizedEnv(home) {
   const env = { ...process.env };
   // Strip any git plumbing env vars that could leak the *outer* repo's git
   // context into the temp git repos created for tests, which would make
@@ -44,16 +45,18 @@ function sanitizedEnv() {
   delete env.GIT_INDEX_FILE;
   delete env.GIT_COMMON_DIR;
   delete env.GIT_PREFIX;
-  // Strip ambient memory-store configuration so hook tests cannot touch (or
-  // read from) a real memory store by accident; memory tests set these
-  // explicitly per spawn.
-  delete env.HANDOFF_MEMORY_DIR;
-  delete env.HANDOFF_MEMORY_BACKEND;
-  delete env.HANDOFF_MEMORY;
-  delete env.HANDOFF_MEMORY_VERBOSE;
-  delete env.HANDOFF_MEMORY_INJECT_CHARS;
-  delete env.HANDOFF_MEMORY_LINK_FANOUT;
-  delete env.HANDOFF_MEMORY_EPISODE_CAP;
+  // Strip every ambient HANDOFF_* setting (store, notes directory, router
+  // knobs) so a hook under test cannot read or write the operator's real
+  // setup; tests that need one set it explicitly per spawn.
+  for (const key of Object.keys(env)) if (key.startsWith('HANDOFF_')) delete env[key];
+  // The hooks also resolve ~/.config/handoff (the notes directory) and the
+  // default store under ~/.local/share from HOME and the XDG variables, so
+  // those point at an empty scratch home for the whole run.
+  env.HOME = home;
+  env.XDG_CONFIG_HOME = path.join(home, '.config');
+  env.XDG_DATA_HOME = path.join(home, '.local', 'share');
+  env.XDG_CACHE_HOME = path.join(home, '.cache');
+  env.XDG_STATE_HOME = path.join(home, '.local', 'state');
   return env;
 }
 
@@ -65,7 +68,8 @@ function main() {
     process.exit(1);
   }
 
-  const env = sanitizedEnv();
+  const scratchHome = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-tests-home-'));
+  const env = sanitizedEnv(scratchHome);
   let totalFiles = 0;
   let failedFiles = 0;
 
@@ -100,7 +104,9 @@ function main() {
   );
   console.log('='.repeat(50));
 
+  fs.rmSync(scratchHome, { recursive: true, force: true });
   process.exit(failedFiles > 0 ? 1 : 0);
 }
 
-main();
+if (require.main === module) main();
+module.exports = { sanitizedEnv };

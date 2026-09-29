@@ -39,8 +39,9 @@ relative to the notes directory (`HANDOFF_NOTES_DIR`, or `notesDir` in
 the project root instead.
 
 This also searches the current project's own `.handoff/sessions/` — one file per past
-Claude Code session (memory/session-notes.js) — merged into the same results by score,
-so a past session's own notes turn up even with no notes directory configured at all.
+Claude Code session (memory/session-notes.js). Each note line of a session is indexed as
+a note of its own, together with the notes directory, and ranked in the same list, so a
+past session's own notes turn up even with no notes directory configured at all.
 
 Exit 2 with a message on stderr means neither a notes directory nor any session notes
 are configured/present; nothing on stdout means nothing matched.

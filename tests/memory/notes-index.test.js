@@ -141,6 +141,7 @@ test('the walk is bounded by default: 5,000 files, depth 8, 1.5 s', () => {
   assert.deepStrictEqual({ ...notes.WALK_LIMITS }, {
     maxFiles: 5000, maxDepth: 8, maxMs: 1500,
     maxNoteBytes: 64 * 1024, maxTotalBytes: 8 * 1024 * 1024, maxCacheBytes: 4 * 1024 * 1024,
+    maxSessionLines: 200, maxSessionNotes: 15000,
   });
   const big = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-big-'));
   for (let d = 0; d < 11; d++) {
@@ -223,6 +224,18 @@ test('formatHits stays inside the budget and puts provenance last on every line'
     assert.match(line, /· [\w/.-]+\.md:\d+ · \d{4}-\d{2}-\d{2}$/);
   }
   assert.strictEqual(notes.formatHits([], { budget: 220 }), '');
+});
+
+test('formatHits cuts a long title and skips a line that does not fit instead of ending the list', () => {
+  const hit = (title, excerpt) => ({ title, excerpt, path: 'a/b.md', line: 3, date: '2026-09-01' });
+  const long = hit('T'.repeat(5000), 'x'.repeat(140));
+  const short = hit('short', 'fits');
+  const text = notes.formatHits([long, short], { budget: 200, heading: '[x]' });
+  assert.ok(text.length <= 200, `length ${text.length}`);
+  assert.deepStrictEqual(text.split('\n').slice(1).map((l) => l.startsWith('- short: fits')), [true], 'the short line is quoted');
+  const cut = notes.formatHits([long], { budget: 600, heading: '[x]' });
+  assert.ok(cut.startsWith('[x]\n- ' + 'T'.repeat(80) + ': x'), 'the title stops at 80 characters');
+  assert.ok(!cut.includes('T'.repeat(81)));
 });
 
 test('the cache is reused for an unchanged tree and rebuilt when a note changes', () => {
@@ -364,6 +377,490 @@ test('recall CLI: a project\'s .handoff/sessions is searched even with no notesD
   fs.rmSync(project, { recursive: true, force: true });
   fs.rmSync(emptyXdg, { recursive: true, force: true });
   fs.rmSync(noSessionsDir, { recursive: true, force: true });
+});
+
+// --- vault and session notes in one index ---
+
+const { makeRecallFixture } = require(path.join(__dirname, '..', 'helpers', 'recall-fixture.js'));
+
+function fixtureCli(fx, question, extra = []) {
+  const { spawnSync } = require('child_process');
+  const cli = path.join(__dirname, '..', '..', 'memory', 'recall-notes-cli.js');
+  const r = spawnSync(process.execPath, [cli, question, ...extra], {
+    cwd: fx.project,
+    encoding: 'utf8',
+    env: { ...process.env, HANDOFF_NOTES_DIR: fx.notesRoot, HANDOFF_NOTES_CACHE: fx.cache },
+  });
+  assert.strictEqual(r.status, 0, r.stderr);
+  return r.stdout;
+}
+
+test('recall CLI: a session line naming rare words outranks vault notes that share only a common one', () => {
+  const fx = makeRecallFixture();
+  try {
+    const out = fixtureCli(fx, 'clock_nanosleep SIGCONT');
+    const first = out.split('\n').find((l) => l.startsWith('- '));
+    const lineNo = fs.readFileSync(fx.sessionFile, 'utf8').split('\n').findIndex((l) => l.includes('SIGCONT')) + 1;
+    assert.ok(lineNo > 1);
+    assert.ok(first.includes('SIGCONT resumes clock_nanosleep'), `first hit: ${first}`);
+    assert.ok(first.includes(` · ${fx.sessionRel}:${lineNo} · 2026-09-27`), `first hit: ${first}`);
+    assert.match(out.split('\n')[0], /^\[handoff:recall\] 5 of \d+ notes \(confidence 1\.00\), from vault, sessions,/);
+    // The same line is found by its rare word alone, as before.
+    assert.ok(fixtureCli(fx, 'SIGCONT').includes(`${fx.sessionRel}:${lineNo}`));
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('loadCombinedIndex: one note per session line, idf and note count shared across both sides', () => {
+  const fx = makeRecallFixture();
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = fx.cache;
+  try {
+    const index = notes.loadCombinedIndex({ dir: fx.notesRoot, root: fx.project });
+    assert.strictEqual(index.notes.length, fx.noteCount + fx.sessionLineCount);
+    const vault = notes.loadIndex(fx.notesRoot);
+    const sessions = notes.loadIndex(path.join(fx.project, '.handoff', 'sessions'), { kind: 'sessions' });
+    assert.strictEqual(vault.notes.length, fx.noteCount);
+    assert.strictEqual(sessions.notes.length, fx.sessionLineCount);
+    assert.strictEqual(index.docCount, fx.noteCount + 3, 'a session file is one document (three files in the fixture)');
+    assert.strictEqual(index.df.clock, vault.df.clock + (sessions.fileDf.clock || 0));
+    assert.strictEqual(index.df.sigcont, 1);
+    const bullet = index.notes.find((n) => n.bodyLines[0] && n.bodyLines[0].text.includes('SIGCONT'));
+    assert.strictEqual(bullet.path, fx.sessionRel);
+    assert.strictEqual(bullet.title, 'syscall-hunt', 'the session title is for display');
+    assert.strictEqual(bullet.date, '2026-09-27');
+    assert.deepStrictEqual(bullet.titleTokens, [], 'a session title adds no title-weight tokens');
+    assert.strictEqual(bullet.bodyLines[0].text, fx.sigcontLine.slice(0, 140));
+    // A second load reads each side back from its own cache.
+    assert.ok(fs.existsSync(notes.cacheFile(fx.notesRoot)));
+    assert.ok(fs.existsSync(notes.cacheFile(path.join(fx.project, '.handoff', 'sessions'), 'sessions')));
+    const again = notes.loadCombinedIndex({ dir: fx.notesRoot, root: fx.project });
+    assert.strictEqual(again.notes.length, index.notes.length);
+    // Either side may be absent.
+    assert.strictEqual(notes.loadCombinedIndex({ dir: fx.notesRoot, root: path.join(fx.base, 'no-project') }).notes.length, fx.noteCount);
+    const only = notes.loadCombinedIndex({ dir: null, root: fx.project });
+    assert.strictEqual(only.notes.length, fx.sessionLineCount);
+    assert.ok(only.notes.every((n) => n.path.startsWith(fx.sessionRel.replace(/[^/]+$/, ''))));
+    assert.strictEqual(notes.loadCombinedIndex({ dir: null, root: path.join(fx.base, 'no-project') }), null);
+    assert.strictEqual(notes.loadCombinedIndex({}), null);
+  } finally {
+    process.env.HANDOFF_NOTES_CACHE = saved;
+    fx.cleanup();
+  }
+});
+
+test('a session title word alone scores none of its lines; the vault note titled with it ranks alone', () => {
+  const fx = makeRecallFixture();
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = fx.cache;
+  try {
+    const index = notes.loadCombinedIndex({ dir: fx.notesRoot, root: fx.project });
+    const r = notes.query(index, 'zephyr rollout checklist', { limit: 10 });
+    assert.strictEqual(r.hits[0].path, 'zephyr-rollout-checklist.md');
+    assert.deepStrictEqual(r.hits.filter((h) => h.path.startsWith('.handoff/sessions/')), [],
+      'the title is shared by every line of the session, so it says nothing about any one of them');
+  } finally {
+    process.env.HANDOFF_NOTES_CACHE = saved;
+    fx.cleanup();
+  }
+});
+
+test('a token counts once per note: a common word in every field loses to a line matching two words', () => {
+  const fx = makeRecallFixture();
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = fx.cache;
+  try {
+    const index = notes.loadCombinedIndex({ dir: fx.notesRoot, root: fx.project });
+    const r = notes.query(index, 'getpriority referee', { limit: 10 });
+    const lineNo = fs.readFileSync(fx.sessionFile, 'utf8').split('\n').findIndex((l) => l.includes('getpriority')) + 1;
+    assert.strictEqual(r.hits[0].path, fx.sessionRel);
+    assert.strictEqual(r.hits[0].line, lineNo);
+    assert.match(r.hits[0].excerpt, /getpriority on the referee child/);
+    const vault = r.hits.findIndex((h) => h.path === 'referee-helper-idiom.md');
+    assert.ok(vault > 0, 'the note with "referee" in title, description, heading and body is still a hit, below the line');
+    assert.ok(r.hits[vault].score < r.hits[0].score);
+  } finally {
+    process.env.HANDOFF_NOTES_CACHE = saved;
+    fx.cleanup();
+  }
+});
+
+test('field order is kept: a token in the title beats the same token in the body only', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-fields-'));
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-fields-cache-'));
+  try {
+    const write = (name, lines) => fs.writeFileSync(path.join(tree, name), lines.join('\n'));
+    write('rotation.md', ['---', 'title: Umpire rotation', '---', 'Crews swap every second week.', '']);
+    write('mentions.md', ['---', 'description: crew rules', '---', 'The umpire decides every disputed call on the field.', '']);
+    write('deploys.md', ['---', 'description: how releases go out', '---', 'Releases go out through the pipeline.', '']);
+    write('backups.md', ['---', 'description: how snapshots run', '---', 'Snapshots run every six hours.', '']);
+    write('logging.md', ['---', 'description: how logs are shaped', '---', 'Logs are single-line JSON records.', '']);
+    const r = notes.query(notes.loadIndex(tree), 'umpire', { limit: 5 });
+    assert.deepStrictEqual(r.hits.map((h) => h.path), ['rotation.md', 'mentions.md']);
+    assert.ok(r.hits[0].score > r.hits[1].score);
+  } finally {
+    process.env.HANDOFF_NOTES_CACHE = saved;
+    fs.rmSync(tree, { recursive: true, force: true });
+  }
+});
+
+test('a symlinked .handoff/sessions or .handoff is never read, by the index or the CLI', () => {
+  const { spawnSync } = require('child_process');
+  const cli = path.join(__dirname, '..', '..', 'memory', 'recall-notes-cli.js');
+  const fx = makeRecallFixture();
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = fx.cache;
+  try {
+    assert.strictEqual(notes.safeSessionsDir(fx.project), fx.sessionsDir, 'a real sessions directory is read');
+    assert.strictEqual(notes.safeSessionsDir(path.join(fx.base, 'nowhere')), null);
+    const emptyXdg = fs.mkdtempSync(path.join(fx.base, 'xdg-'));
+    for (const kind of ['sessions', 'handoff']) {
+      const proj = fx.linkedProject(kind);
+      assert.strictEqual(notes.safeSessionsDir(proj), null, `${kind}: refused`);
+      assert.strictEqual(notes.loadCombinedIndex({ dir: null, root: proj }), null, `${kind}: no index from the link alone`);
+      assert.strictEqual(notes.loadCombinedIndex({ dir: fx.notesRoot, root: proj }).notes.length, fx.noteCount, `${kind}: vault only`);
+      const withVault = spawnSync(process.execPath, [cli, 'SIGCONT'], {
+        cwd: proj, encoding: 'utf8', env: { ...process.env, HANDOFF_NOTES_DIR: fx.notesRoot, HANDOFF_NOTES_CACHE: fx.cache },
+      });
+      assert.strictEqual(withVault.status, 0, withVault.stderr);
+      assert.strictEqual(withVault.stdout, '', `${kind}: the linked notes are not quoted`);
+      const alone = spawnSync(process.execPath, [cli, 'SIGCONT'], {
+        cwd: proj, encoding: 'utf8', env: { ...process.env, HANDOFF_NOTES_DIR: '', XDG_CONFIG_HOME: emptyXdg, HANDOFF_NOTES_CACHE: fx.cache },
+      });
+      assert.strictEqual(alone.status, 2, `${kind}: with nothing else configured it is the "no notes" error`);
+    }
+  } finally {
+    process.env.HANDOFF_NOTES_CACHE = saved;
+    fx.cleanup();
+  }
+});
+
+function sessionFile(dir, name, bullets, fm = ['name: ' + name]) {
+  const lines = ['---', ...fm, 'date: 2026-09-01', '---', '', `# ${name}`, '', ...bullets, ''];
+  fs.writeFileSync(path.join(dir, `${name}.md`), lines.join('\n'));
+}
+
+test('session notes are bounded: 200 newest lines a file, 15,000 an index, newest files first', () => {
+  const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-sesscap-'));
+  freshCache();
+  try {
+    for (let f = 0; f < 130; f++) {
+      const name = `s-${String(f).padStart(3, '0')}`;
+      sessionFile(sdir, name, Array.from({ length: 300 }, (_, b) => `- [10:00] line ${b + 1} of ${name} about topic${b % 7}`));
+    }
+    const { value: index, err } = withStderr(() => notes.loadIndex(sdir, { kind: 'sessions' }));
+    assert.strictEqual(index.notes.length, 15000);
+    assert.strictEqual(index.partial, true);
+    assert.match(err, /stopped at the 15000-note cap/);
+    const perFile = {};
+    for (const n of index.notes) (perFile[n.path] = perFile[n.path] || []).push(n.bodyLines[0].text);
+    assert.deepStrictEqual(Object.keys(perFile).length, 75, 'the 75 newest files fill the cap');
+    assert.ok(perFile['s-129.md'] && perFile['s-055.md'] && !perFile['s-054.md'], 'the newest files are kept, the oldest dropped');
+    assert.strictEqual(perFile['s-129.md'].length, 200);
+    assert.ok(perFile['s-129.md'][0].includes('line 101 of s-129'), 'the newest 200 lines of a file: 101..300');
+    assert.ok(perFile['s-129.md'][199].includes('line 300 of s-129'));
+  } finally {
+    fs.rmSync(sdir, { recursive: true, force: true });
+  }
+});
+
+test('the deadline is checked between session lines, and such an index is never cached', () => {
+  const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-sesslate-'));
+  freshCache();
+  try {
+    sessionFile(sdir, 'one', Array.from({ length: 200 }, (_, b) => `- [10:00] line ${b} of one file`));
+    // The clock stands still through the walk and the stamp, then runs on
+    // by a millisecond a call, so the deadline passes inside the file.
+    let calls = 0;
+    const clock = () => (calls++ < 12 ? 0 : (calls - 12) * 100);
+    const { value } = withStderr(() => notes.loadIndex(sdir, { kind: 'sessions', clock, limits: { maxMs: 1500 } }));
+    assert.strictEqual(value.partial, true);
+    assert.ok(value.notes.length > 0 && value.notes.length < 200, `${value.notes.length} notes`);
+    assert.strictEqual(value.stamp, null);
+    assert.ok(!fs.existsSync(notes.cacheFile(sdir, 'sessions')));
+  } finally {
+    fs.rmSync(sdir, { recursive: true, force: true });
+  }
+});
+
+test('a long session repeating a note\'s words does not push them over the stopword cut', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-df-tree-'));
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-df-proj-'));
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-df-cache-'));
+  try {
+    const topics = ['deploys', 'backups', 'logging', 'billing', 'routing', 'caching', 'search', 'mailing', 'imports', 'exports'];
+    for (const t of topics) fs.writeFileSync(path.join(tree, `${t}.md`), `---\ndescription: how ${t} work here\n---\nThe ${t} setup is described in the runbook.\n`);
+    fs.writeFileSync(path.join(tree, 'quokka-habitat.md'), '---\ndescription: quokka habitat notes\n---\nWhere the quokka habitat survey data lives.\n');
+    const sdir = path.join(project, '.handoff', 'sessions');
+    fs.mkdirSync(sdir, { recursive: true });
+    sessionFile(sdir, 'repeat', Array.from({ length: 12 }, (_, i) => `- [10:${String(i).padStart(2, '0')}] step ${i} of the quokka habitat check`));
+    const index = notes.loadCombinedIndex({ dir: tree, root: project });
+    const r = notes.query(index, 'quokka habitat', { limit: 20 });
+    assert.ok(r.hits.some((h) => h.path === 'quokka-habitat.md'), `hits: ${r.hits.map((h) => h.path)}`);
+    assert.ok(r.hits.some((h) => h.path.startsWith('.handoff/sessions/')));
+    assert.strictEqual(index.df.quokka, 2, 'the vault note and the one session file');
+  } finally {
+    process.env.HANDOFF_NOTES_CACHE = saved;
+    fs.rmSync(tree, { recursive: true, force: true });
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('eighty session files mentioning a word do not make it a stopword of a 40-note tree', () => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cut-tree-'));
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cut-proj-'));
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cut-cache-'));
+  try {
+    for (let i = 0; i < 38; i++) fs.writeFileSync(path.join(tree, `topic-${i}.md`), `---\ndescription: notes on subject${i} handling\n---\nDetails of subject${i} live in the runbook.\n`);
+    for (const k of ['a', 'b']) fs.writeFileSync(path.join(tree, `zephyr-${k}.md`), `---\ndescription: zephyr board notes ${k}\n---\n# Zephyr ${k}\n\nThe zephyr support package for board ${k}.\n`);
+    const sdir = path.join(project, '.handoff', 'sessions');
+    fs.mkdirSync(sdir, { recursive: true });
+    for (let i = 0; i < 80; i++) sessionFile(sdir, `2026-01-${String((i % 28) + 1).padStart(2, '0')}-s${String(i).padStart(2, '0')}`, [`- [10:00] worked on the zephyr port, step ${i}`]);
+    const index = notes.loadCombinedIndex({ dir: tree, root: project });
+    assert.ok(index.df.zephyr / index.docCount > 0.5, 'the word is common over both sources');
+    const r = notes.query(index, 'zephyr', { limit: 10 });
+    const paths = r.hits.map((h) => h.path);
+    assert.ok(paths.includes('zephyr-a.md') && paths.includes('zephyr-b.md'), `hits: ${paths}`);
+    // A word only the sessions have is not a stopword either, and no tree means their own counts.
+    assert.ok(notes.query(index, 'port step').hits.length > 0);
+    assert.strictEqual(notes.query(notes.loadCombinedIndex({ dir: null, root: project }), 'zephyr').hits.length, 0, 'without a tree, a word in every session is a stopword of them');
+  } finally {
+    process.env.HANDOFF_NOTES_CACHE = saved;
+    fs.rmSync(tree, { recursive: true, force: true });
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('session notes alone keep per-line counts: one session file is still searchable', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-df-solo-'));
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-df-solo-cache-'));
+  try {
+    const sdir = path.join(project, '.handoff', 'sessions');
+    fs.mkdirSync(sdir, { recursive: true });
+    sessionFile(sdir, 'only', ['- [10:00] traced the marmot allocator to a stale arena', '- [10:30] rebuilt the arena with a smaller page size', '- [11:00] wrote up the results for review']);
+    const r = notes.query(notes.loadCombinedIndex({ dir: null, root: project }), 'marmot allocator arena');
+    assert.ok(r.hits.length > 0 && r.hits[0].excerpt.includes('marmot'), 'a single-file project is not all stopwords');
+  } finally {
+    process.env.HANDOFF_NOTES_CACHE = saved;
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('a session with an outcome and no note lines is found by its outcome; with lines, both are', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-outcome-'));
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-outcome-cache-'));
+  try {
+    const sdir = path.join(project, '.handoff', 'sessions');
+    fs.mkdirSync(sdir, { recursive: true });
+    sessionFile(sdir, 'loader-port', [], ['name: loader-port', 'outcome: ported the mods loader to the plugin api']);
+    sessionFile(sdir, 'lint-pass', ['- [10:00] fixed the shadowed variable in the parser'], ['name: lint-pass', 'outcome: lint is clean again']);
+    sessionFile(sdir, 'empty-one', []);
+    const index = notes.loadCombinedIndex({ dir: null, root: project });
+    assert.strictEqual(index.notes.length, 3, 'one outcome note, one outcome and one line, none for a bare file');
+    const r = notes.query(index, 'ported mods loader plugin');
+    assert.strictEqual(r.hits[0].path, '.handoff/sessions/loader-port.md');
+    assert.strictEqual(r.hits[0].title, 'loader-port');
+    assert.strictEqual(r.hits[0].excerpt, 'outcome: ported the mods loader to the plugin api');
+    assert.strictEqual(r.hits[0].line, 3, 'the line of the outcome key in the file');
+    assert.strictEqual(r.hits[0].date, '2026-09-01');
+    assert.strictEqual(notes.query(index, 'shadowed variable parser').hits[0].excerpt.startsWith('- [10:00]'), true);
+    assert.strictEqual(notes.query(index, 'lint clean').hits[0].excerpt, 'outcome: lint is clean again');
+  } finally {
+    process.env.HANDOFF_NOTES_CACHE = saved;
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('9,000 session lines fit the cache, which serves them back whole', () => {
+  const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-sesscache-'));
+  freshCache();
+  try {
+    for (let f = 0; f < 50; f++) {
+      const name = `2026-09-${String((f % 28) + 1).padStart(2, '0')}-session-number-${f}`;
+      sessionFile(sdir, name, Array.from({ length: 180 }, (_, i) => `- [10:${String(i % 60).padStart(2, '0')}] traced the worker${i % 40} allocator to a stale arena in shard ${i}, then rebuilt it with a smaller page size`),
+        [`name: session-number-${f}`, `outcome: settled the arena sizing for shard group ${f}`]);
+    }
+    const built = notes.loadIndex(sdir, { kind: 'sessions' });
+    assert.strictEqual(built.notes.length, 50 * 181, '180 lines and the outcome of each file');
+    const cf = notes.cacheFile(sdir, 'sessions');
+    assert.ok(fs.existsSync(cf), 'the cache is written');
+    assert.ok(fs.statSync(cf).size <= notes.WALK_LIMITS.maxCacheBytes, `cache ${fs.statSync(cf).size} bytes`);
+    const cached = notes.loadIndex(sdir, { kind: 'sessions' });
+    assert.strictEqual(cached.builtAt, built.builtAt, 'the second load is the cache');
+    assert.deepStrictEqual(cached.notes, built.notes, 'nothing is lost or reshaped by the cache');
+    assert.strictEqual(cached.notes[5].bodyLines[0].tokens, cached.notes[5].descTokens, 'one token array, as when built');
+    const r = notes.query(cached, 'arena sizing shard group 7');
+    assert.ok(r.hits.length > 0 && r.hits[0].excerpt.startsWith('outcome:'));
+  } finally {
+    fs.rmSync(sdir, { recursive: true, force: true });
+  }
+});
+
+test('a session file longer than the read cap is read from its end, with true line numbers', () => {
+  const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-sesstail-'));
+  freshCache();
+  try {
+    const bullets = Array.from({ length: 1300 }, (_, i) => `- [10:${String(i % 60).padStart(2, '0')}] entry ${i} of the long session with some filler words to pad the line`);
+    bullets.push('- [23:59] newest entry mentions the quetzal exporter');
+    sessionFile(sdir, 'long', bullets, ['name: long-run', 'outcome: settled the exporter format']);
+    const file = path.join(sdir, 'long.md');
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(text.length > 100 * 1024, `${text.length} bytes`);
+    const lines = text.split('\n');
+    const index = notes.loadIndex(sdir, { kind: 'sessions' });
+    const newest = index.notes.find((n) => n.bodyLines[0].text.includes('quetzal'));
+    assert.ok(newest, 'the newest line is indexed');
+    assert.strictEqual(newest.bodyLines[0].line, lines.findIndex((l) => l.includes('quetzal')) + 1, 'with its true line number');
+    assert.strictEqual(newest.title, 'long-run', 'the name comes from the head');
+    assert.ok(index.notes.some((n) => n.bodyLines[0].text === 'outcome: settled the exporter format' && n.bodyLines[0].line === 3));
+    let lineNotes = 0;
+    for (const n of index.notes) {
+      const b = n.bodyLines[0];
+      if (b.text.startsWith('outcome:')) continue;
+      lineNotes++;
+      assert.strictEqual(lines[b.line - 1].trim().slice(0, 140), b.text, `line ${b.line} is quoted whole and where it says`);
+    }
+    assert.strictEqual(lineNotes, 199, 'the newest 199 lines, and the outcome makes 200');
+    assert.ok(index.notes.every((n) => n.bodyLines[0].text.startsWith('outcome:') || n.bodyLines[0].line > 1000), 'none of the lines from the start of the file');
+    // A file too long to count lines in is skipped, not guessed at.
+    freshCache();
+    const skipped = notes.loadIndex(sdir, { kind: 'sessions', limits: { maxNoteBytes: 4096, maxTotalBytes: 50000 } });
+    assert.strictEqual(skipped.notes.length, 0);
+  } finally {
+    fs.rmSync(sdir, { recursive: true, force: true });
+  }
+});
+
+test('the file cap drops the oldest session files, whatever order the directory lists them in', () => {
+  const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-sessorder-'));
+  freshCache();
+  try {
+    // Written in a scrambled order, so neither creation order nor name order is the listing order.
+    const names = Array.from({ length: 100 }, (_, i) => `2026-${String(Math.floor(i / 28) + 1).padStart(2, '0')}-${String((i % 28) + 1).padStart(2, '0')}-day`);
+    for (const i of Array.from({ length: 100 }, (_, k) => (k * 37) % 100)) sessionFile(sdir, names[i], [`- [10:00] work of ${names[i]}`]);
+    const { value: index } = withStderr(() => notes.loadIndex(sdir, { kind: 'sessions', limits: { maxFiles: 50 } }));
+    const kept = new Set(index.notes.map((n) => n.path));
+    assert.strictEqual(kept.size, 50);
+    assert.deepStrictEqual([...kept].sort(), names.slice(50).map((n) => `${n}.md`).sort(), 'the 50 newest');
+    assert.strictEqual(index.partial, true);
+  } finally {
+    fs.rmSync(sdir, { recursive: true, force: true });
+  }
+});
+
+function bulkSessions(sdir, files, lines) {
+  for (let f = 0; f < files; f++) {
+    const name = `2026-09-${String((f % 28) + 1).padStart(2, '0')}-session-number-${String(f).padStart(3, '0')}`;
+    sessionFile(sdir, name, Array.from({ length: lines }, (_, i) => `- [10:${String(i % 60).padStart(2, '0')}] traced the worker${i % 40} allocator to a stale arena in shard ${i}, then rebuilt it with a smaller page size`));
+  }
+}
+
+test('a session index at its 15,000-note cap still fits the cache', () => {
+  const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-sesscap-cache-'));
+  freshCache();
+  try {
+    bulkSessions(sdir, 100, 200);
+    const { value: built } = withStderr(() => notes.loadIndex(sdir, { kind: 'sessions' }));
+    assert.strictEqual(built.notes.length, 15000);
+    const cf = notes.cacheFile(sdir, 'sessions');
+    assert.ok(fs.existsSync(cf), 'the cache is written at the cap');
+    assert.ok(fs.statSync(cf).size <= notes.WALK_LIMITS.maxCacheBytes, `cache ${fs.statSync(cf).size} bytes`);
+    assert.strictEqual(notes.loadIndex(sdir, { kind: 'sessions' }).builtAt, built.builtAt, 'the next load is the cache');
+  } finally {
+    fs.rmSync(sdir, { recursive: true, force: true });
+  }
+});
+
+test('a session cache file of the wrong shape is rebuilt, never trusted or thrown on', () => {
+  const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-sesscorrupt-'));
+  freshCache();
+  try {
+    bulkSessions(sdir, 3, 20);
+    const built = notes.loadIndex(sdir, { kind: 'sessions' });
+    const cf = notes.cacheFile(sdir, 'sessions');
+    const good = fs.readFileSync(cf, 'utf8');
+    const broken = {
+      'no files': (c) => { delete c.files; c.notes = []; },
+      'a null lines array': (c) => { c.files[1].lines = null; },
+      'no fileDf': (c) => { delete c.fileDf; },
+      'a token that is not a string': (c) => { c.files[0].lines[0][2] = [1, 2]; },
+      'tokens that are not an array': (c) => { c.files[2].lines[3][2] = 'arena'; },
+      'a line that is not a triple': (c) => { c.files[0].lines[1] = 'not a line'; },
+      'a file that is not an object': (c) => { c.files[0] = null; },
+      'a fileCount that is not a number': (c) => { c.fileCount = '3'; },
+    };
+    for (const [what, mutate] of Object.entries(broken)) {
+      const c = JSON.parse(good);
+      mutate(c);
+      const bad = JSON.stringify(c);
+      fs.writeFileSync(cf, bad);
+      const again = notes.loadIndex(sdir, { kind: 'sessions' });
+      assert.notStrictEqual(fs.readFileSync(cf, 'utf8'), bad, `${what}: rebuilt and written back`);
+      assert.strictEqual(again.notes.length, built.notes.length, `${what}: whole`);
+      assert.ok(notes.query(again, 'worker7').hits.length > 0, `${what}: answers`);
+      assert.strictEqual(notes.loadIndex(sdir, { kind: 'sessions' }).builtAt, again.builtAt, `${what}: the rebuilt cache is good again`);
+    }
+    fs.writeFileSync(cf, '{"truncated": ');
+    assert.strictEqual(notes.loadIndex(sdir, { kind: 'sessions' }).notes.length, built.notes.length, 'unparseable JSON');
+  } finally {
+    fs.rmSync(sdir, { recursive: true, force: true });
+  }
+});
+
+test('the outcome note counts inside the per-file and per-index caps', () => {
+  const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-outcomecap-'));
+  freshCache();
+  try {
+    sessionFile(sdir, 'busy', Array.from({ length: 300 }, (_, i) => `- [10:00] line ${i + 1} of the busy session`), ['name: busy', 'outcome: settled the busy question']);
+    const whole = notes.loadIndex(sdir, { kind: 'sessions' });
+    assert.strictEqual(whole.notes.length, 200, 'the outcome and the newest 199 lines');
+    assert.ok(whole.notes[0].bodyLines[0].text.startsWith('outcome:'));
+    assert.ok(whole.notes.some((n) => n.bodyLines[0].text.includes('line 300 of')));
+    assert.ok(!whole.notes.some((n) => n.bodyLines[0].text.includes('line 101 of')));
+    freshCache();
+    const { value: capped } = withStderr(() => notes.loadIndex(sdir, { kind: 'sessions', limits: { maxSessionNotes: 120 } }));
+    assert.strictEqual(capped.notes.length, 120, 'never more than the index cap');
+    assert.ok(capped.notes[0].bodyLines[0].text.startsWith('outcome:') && capped.notes.some((n) => n.bodyLines[0].text.includes('line 300 of')));
+  } finally {
+    fs.rmSync(sdir, { recursive: true, force: true });
+  }
+});
+
+test('the tail of a session file just over the cap never starts inside its frontmatter', () => {
+  const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-sessfm-'));
+  freshCache();
+  try {
+    const cap = notes.WALK_LIMITS.maxNoteBytes;
+    const fm = ['name: listy', 'tags:', '- alpha-tag', '- beta-tag', 'owners:', '- first-owner', 'outcome: shipped the list handling'];
+    const bullets = [];
+    const build = () => ['---', ...fm, 'date: 2026-09-01', '---', '', '# listy', '', ...bullets, ''].join('\n');
+    // Long lines, so the tail holds fewer than the 200 notes a file may keep and the oldest are not cut anyway.
+    while (build().length < cap - 550) bullets.push(`- [10:00] entry ${bullets.length} of the listy session ${'and some padding '.repeat(25)}`);
+    // Pad the last line so the whole file is a few bytes over the cap: the tail window then starts inside the frontmatter.
+    bullets.push(`- [23:59] final entry ${'x'.repeat(Math.max(0, cap + 12 - build().length - 22))}`);
+    fs.writeFileSync(path.join(sdir, 'listy.md'), build());
+    const text = fs.readFileSync(path.join(sdir, 'listy.md'), 'utf8');
+    assert.ok(text.length > cap && text.length < cap + 40, `${text.length} bytes, cap ${cap}`);
+    const lines = text.split('\n');
+    const index = notes.loadIndex(sdir, { kind: 'sessions' });
+    const texts = index.notes.map((n) => n.bodyLines[0].text);
+    assert.deepStrictEqual(texts.filter((t) => /tag|owner/.test(t)), [], 'list items of the frontmatter are not notes');
+    assert.ok(texts.some((t) => t.startsWith('outcome: shipped')), 'the outcome still comes from the head');
+    assert.ok(texts.some((t) => t.startsWith('- [23:59] final entry')));
+    for (const n of index.notes) {
+      const b = n.bodyLines[0];
+      if (!b.text.startsWith('outcome:')) assert.strictEqual(lines[b.line - 1].trim().slice(0, 140), b.text, `line ${b.line}`);
+    }
+    assert.ok(index.notes.every((n) => n.bodyLines[0].line >= 9 || n.bodyLines[0].text.startsWith('outcome:')), 'none from the frontmatter');
+  } finally {
+    fs.rmSync(sdir, { recursive: true, force: true });
+  }
 });
 
 test('a silent prompt never loads crypto (it costs ~3 ms per process)', () => {

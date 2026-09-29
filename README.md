@@ -281,9 +281,10 @@ Three things then happen, none of them a model call:
 - **Prompt router** (`UserPromptSubmit`): every prompt gets one typed
   decision, `{recall, confidence, matched, notes}`, from a lexical index
   built once and cached (47 ms to build for 328 notes, 11 ms cached).
-  Confidence is the share of the prompt's six rarest tokens the top note
-  covers; corpus stopwords never count. Over the threshold (0.8), at most
-  600 characters of the notes' own lines are injected, each ending in
+  A note's coverage is the share of the prompt's six rarest tokens it
+  covers; corpus stopwords never count. Only notes whose own coverage is over
+  the threshold (0.8) are injected, at most 600 characters of their own
+  lines, each ending in
   `path:line · date`. Under it, nothing. Prompts shorter than 30 characters
   are skipped without a decision: they carry too few distinct tokens for the
   score to mean anything. At the first threshold, 0.55, a week of the
