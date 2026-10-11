@@ -990,6 +990,68 @@ test('a missing tree yields no index, never an exception', () => {
   assert.strictEqual(notes.loadIndex(null), null);
 });
 
+function withTree(files, fn) {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cov-'));
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-cov-cache-'));
+  const saved = process.env.HANDOFF_NOTES_CACHE;
+  process.env.HANDOFF_NOTES_CACHE = cacheDir;
+  try {
+    for (const [name, lines] of Object.entries(files)) fs.writeFileSync(path.join(tree, name), lines.join('\n'));
+    fn(notes.loadIndex(tree));
+  } finally {
+    if (saved === undefined) delete process.env.HANDOFF_NOTES_CACHE; else process.env.HANDOFF_NOTES_CACHE = saved;
+    fs.rmSync(tree, { recursive: true, force: true });
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+}
+
+const COV_FILLER = {
+  'f1.md': ['---', 'description: release pipeline', '---', 'Releases go out through the pipeline.', ''],
+  'f2.md': ['---', 'description: snapshot schedule', '---', 'Snapshots run every six hours.', ''],
+  'f3.md': ['---', 'description: log format', '---', 'Logs are single-line JSON records.', ''],
+};
+
+test('coverage: tokens spread over separate body lines do not cover; all on one line do', () => {
+  withTree({
+    ...COV_FILLER,
+    'spread.md': ['---', 'description: lab log', '---', 'The zephyr came up.', 'Later the quasar flapped.', 'Then the nimbus drained.', ''],
+    'single.md': ['---', 'description: lab notes', '---', 'The zephyr quasar nimbus triple failed together.', ''],
+  }, (index) => {
+    const r = notes.query(index, 'zephyr quasar nimbus', { limit: 10 });
+    const by = Object.fromEntries(r.hits.map((h) => [h.path, h]));
+    assert.ok(by['spread.md'].coverage < 1, `spread coverage ${by['spread.md'].coverage}`);
+    assert.ok(by['spread.md'].matched < 3);
+    assert.strictEqual(by['single.md'].coverage, 1);
+    assert.strictEqual(by['single.md'].matched, 3);
+    assert.strictEqual(r.confidence, 1);
+  });
+});
+
+test('coverage: title, description and heading matches still count', () => {
+  withTree({
+    ...COV_FILLER,
+    'fields.md': ['---', 'title: Zephyr rollout', 'description: quasar handling', '---', '# Nimbus drain', 'Unrelated body text here.', ''],
+  }, (index) => {
+    const r = notes.query(index, 'zephyr quasar nimbus', { limit: 10 });
+    assert.strictEqual(r.hits[0].path, 'fields.md');
+    assert.strictEqual(r.hits[0].coverage, 1);
+    assert.strictEqual(r.hits[0].matched, 3);
+  });
+});
+
+test('coverage: scattered body lines still add to score, so ranking is unchanged', () => {
+  withTree({
+    ...COV_FILLER,
+    'spread.md': ['---', 'description: lab log', '---', 'The zephyr came up.', 'Later the quasar flapped.', 'Then the nimbus drained.', ''],
+    'one.md': ['---', 'description: lab notes', '---', 'Only the zephyr was seen.', ''],
+    'none.md': ['---', 'description: lab misc', '---', 'Nothing relevant.', ''],
+  }, (index) => {
+    const r = notes.query(index, 'zephyr quasar nimbus', { limit: 10 });
+    assert.deepStrictEqual(r.hits.map((h) => h.path), ['spread.md', 'one.md']);
+    assert.ok(r.hits[0].score > r.hits[1].score);
+  });
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 fs.rmSync(cache, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -628,7 +628,9 @@ function idf(index, token) {
  * Score every note against `text`. Returns notes sorted by score with the
  * best body line as the excerpt, plus `confidence`: the share of the query's
  * idf weight the best-covering returned note matched (0..1), and `matched`:
- * distinct query tokens found in that note. Callers decide thresholds; this only measures.
+ * distinct query tokens found in that note. A token counts toward both only
+ * when it is in the title, description or a heading, or in the single best
+ * body line; tokens spread over other lines add to `score` alone. Callers decide thresholds; this only measures.
  */
 function query(index, text, { limit = 5 } = {}) {
   if (!index || !index.notes.length) return { hits: [], confidence: 0, matched: 0, queryTokens: [] };
@@ -656,9 +658,12 @@ function query(index, text, { limit = 5 } = {}) {
     const bodyHits = {};
     for (const b of n.bodyLines) {
       let overlap = 0;
-      for (const t of qt) if (b.tokens.includes(t)) { overlap += weights[t]; bodyHits[t] = (bodyHits[t] || 0) + 1; matched.add(t); }
+      for (const t of qt) if (b.tokens.includes(t)) { overlap += weights[t]; bodyHits[t] = (bodyHits[t] || 0) + 1; }
       if (overlap > bestOverlap) { bestOverlap = overlap; best = b; }
     }
+    // Only the best line's tokens count toward coverage; tokens scattered over
+    // other lines score but do not cover.
+    if (best) for (const t of qt) if (best.tokens.includes(t)) matched.add(t);
     // A token counts once per note, at the best field it is in: a common word
     // in the title, description and heading of one note must not outscore a
     // note that matches two different words. Body counts only for a token in
