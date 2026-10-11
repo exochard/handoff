@@ -2,6 +2,20 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.3.2 — 2026-10-11
+
+### Fixed
+
+- **Long notes no longer cover any short prompt.** A note's coverage counted
+  every query word found anywhere in its body, so a 149-line log note reached
+  coverage 1.0 for prompts such as "all done then, session closed?" and the
+  prompt router fired on it: 10 of 48 live fires over two weeks, all
+  irrelevant. Coverage and `matched` now count a word only from the title,
+  description, a heading, or the single best body line; scattered body
+  matches still add to the score, so ranking is unchanged. Replayed on 45
+  labelled fires at threshold 0.8: fires 34 to 9, irrelevant fires 26 to 4,
+  relevant fires 7 to 4.
+
 ## handoff 3.3.1 — 2026-09-29
 
 ### Fixed

@@ -1,6 +1,6 @@
 {
   "name": "handoff",
-  "version": "3.3.1",
+  "version": "3.3.2",
   "description": "Push-based, mechanical-first session continuity for Claude Code: argument-steered, section-aware HANDOFF.md digests auto-injected at session start, automatic git-state checkpoints around compaction/session-end, and drift detection when the working tree no longer matches what was recorded.",
   "author": {
     "name": "clochard04",
