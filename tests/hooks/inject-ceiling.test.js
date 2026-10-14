@@ -172,6 +172,7 @@ test('trimming keeps a data fence closed and says it trimmed once', () => {
   const closes = goal.split('\n').filter((l) => l === '>>>notes f00d').length;
   assert.strictEqual(opens, closes, `fence lines unpaired: ${opens} open, ${closes} close`);
   if (opens) assert.ok(goal.indexOf('<<<notes f00d') < goal.indexOf('>>>notes f00d'), 'opener before closer');
+  assert.ok(!goal.includes('<<<notes f00d\n>>>notes f00d'), 'an empty fence is dropped, not shown');
   assert.strictEqual((goal.match(/\[trimmed to fit/g) || []).length, 1, 'one trim note however many passes ran');
 });
 

@@ -220,7 +220,7 @@ function renderCappedSection(sections, heading, cap) {
   // A log keeps its newest entries; a goal or a numbered next step keeps
   // its opening, where the first step lives.
   const fromEnd = TAIL_SECTIONS.has(heading);
-  const what = fromEnd ? `earliest content cut, most recent ${cap} chars` : `later content cut, first ${cap} chars`;
+  const what = fromEnd ? 'earliest content cut, most recent lines' : 'later content cut, first lines';
   return `## ${heading}\n[...truncated at ${cap} chars — ${what} of "${heading}" shown below; read HANDOFF.md directly for the rest]\n\n`
     + trimLines(raw, cap, fromEnd);
 }
@@ -306,8 +306,8 @@ function trimLines(body, keep, fromEnd) {
   while (lines.length && !lines[0].trim()) lines.shift();
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   const seq = fromEnd ? lines.reverse() : lines;
-  const opener = fromEnd ? /^>>>(\S+ \S+)$/ : /^<<<(\S+ \S+)$/;
-  const closer = fromEnd ? /^<<<(\S+ \S+)$/ : /^>>>(\S+ \S+)$/;
+  const opener = fromEnd ? /^>>>(\S+ \S+)\r?$/ : /^<<<(\S+ \S+)\r?$/;
+  const closer = fromEnd ? /^<<<(\S+ \S+)\r?$/ : /^>>>(\S+ \S+)\r?$/;
   const out = [];
   let used = 0;
   let open = null;
@@ -315,8 +315,11 @@ function trimLines(body, keep, fromEnd) {
     const cost = line.length + 1;
     if (used + cost > keep) {
       // One line longer than the budget: its start (a date, a step number)
-      // says more than its end, whichever end the section keeps.
+      // says more than its end, whichever end the section keeps. Inside a
+      // fence, part of a hit beats an empty fence.
+      const room = keep - used - (open ? open.length + 4 : 0);
       if (!out.length) out.push(line.slice(0, keep));
+      else if (open && room >= 40) out.push(line.slice(0, room));
       break;
     }
     out.push(line);
@@ -326,6 +329,9 @@ function trimLines(body, keep, fromEnd) {
     else if (closer.test(line)) open = null;
   }
   if (open) out.push((fromEnd ? '<<<' : '>>>') + open);
+  // A fence with nothing left inside it carries no data; drop both lines.
+  const last = out.length - 1;
+  if (last >= 1 && opener.test(out[last - 1]) && closer.test(out[last])) out.splice(last - 1, 2);
   return (fromEnd ? out.reverse() : out).join('\n');
 }
 

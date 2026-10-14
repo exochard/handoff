@@ -187,6 +187,12 @@ function buildMemorySection({ root, digest = {}, budget = null } = {}) {
     const lines = [];
     const budgetLine = (r) => `- [${labelOf(r)}] ${excerpt(r.title, 90)} — ${provenanceOf(r, homeProject)}`;
 
+    // Notes first: the ceiling trimmer keeps the head of this section, and
+    // the user's own lines are the ones to keep.
+    for (const line of notesLines) {
+      if (lines.join('\n').length + line.length > cap) break;
+      lines.push(line);
+    }
     for (const r of firstParty) {
       const line = budgetLine(r);
       if (lines.join('\n').length + line.length > cap) break;
@@ -194,13 +200,6 @@ function buildMemorySection({ root, digest = {}, budget = null } = {}) {
     }
     for (const r of patterns) {
       const line = budgetLine(r);
-      if (lines.join('\n').length + line.length > cap) break;
-      lines.push(line);
-    }
-
-    // Notes last: the ceiling trimmer keeps the tail of a section, and the
-    // user's own lines are the ones to keep.
-    for (const line of notesLines) {
       if (lines.join('\n').length + line.length > cap) break;
       lines.push(line);
     }
