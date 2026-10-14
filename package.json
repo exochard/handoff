@@ -1,6 +1,6 @@
 {
   "name": "handoff",
-  "version": "3.3.2",
+  "version": "3.3.3",
   "private": true,
   "scripts": {
     "test": "node tests/run-all.js && node scripts/check-version-freshness.js",

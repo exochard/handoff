@@ -2,6 +2,20 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.3.3 — 2026-10-14
+
+### Fixed
+
+- Session-start trimming kept the tail of every section. A ranked memory
+  shortlist lost its best hits, a numbered Next Step lost step 1, and the
+  Goal arrived as its closing words. Both trims, the per-section cap and
+  the ceiling fit, now keep whole lines from the head; Session Log and
+  What NOT to Retry, which grow at the bottom, keep their tail.
+- A notes fence cut by a trim gets its missing line back, a fence left
+  empty is dropped, and repeated trims leave one trim note.
+- The memory tier puts the user's own notes ahead of store hits, so the
+  head the trimmer keeps is those notes.
+
 ## handoff 3.3.2 — 2026-10-11
 
 ### Fixed
