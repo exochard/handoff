@@ -217,12 +217,12 @@ function renderCappedSection(sections, heading, cap) {
   const raw = findSection(sections, heading);
   if (!raw) return `## ${heading}\n(not found in HANDOFF.md)`;
   if (raw.length <= cap) return `## ${heading}\n${raw}`;
-  // Keep the tail, not the head: entries accumulate over time, so the most
-  // recent content is what should survive truncation, not the oldest.
-  const truncated =
-    `[...truncated at ${cap} chars — earliest content cut, most recent ${cap} chars of "${heading}" shown below; read HANDOFF.md directly for the rest]\n\n` +
-    raw.slice(-cap);
-  return `## ${heading}\n${truncated}`;
+  // A log keeps its newest entries; a goal or a numbered next step keeps
+  // its opening, where the first step lives.
+  const fromEnd = TAIL_SECTIONS.has(heading);
+  const what = fromEnd ? `earliest content cut, most recent ${cap} chars` : `later content cut, first ${cap} chars`;
+  return `## ${heading}\n[...truncated at ${cap} chars — ${what} of "${heading}" shown below; read HANDOFF.md directly for the rest]\n\n`
+    + trimLines(raw, cap, fromEnd);
 }
 
 function renderFullSection(sections, heading) {
@@ -289,6 +289,46 @@ function forceFit(sectionTexts, keptText, sizeOf, ceiling) {
   return { parts, keptText };
 }
 
+const TRIM_NOTE_TAIL = '[trimmed to fit the injection ceiling — most recent content shown; read HANDOFF.md for the rest]';
+const TRIM_NOTE_HEAD = '[trimmed to fit the injection ceiling — first lines shown; read HANDOFF.md for the rest]';
+// Sections whose newest content sits at the bottom. Every other section
+// leads with what matters most (a ranked shortlist, step 1, the goal's
+// opening), so a trim keeps its head.
+const TAIL_SECTIONS = new Set(['Session Log', 'What NOT to Retry']);
+
+/**
+ * Keep whole lines from one end of `body` within `keep` characters. A data
+ * fence (`<<<name TOKEN` ... `>>>name TOKEN`) cut in the middle gets its
+ * missing line back, so fenced note text never lands outside a fence.
+ */
+function trimLines(body, keep, fromEnd) {
+  const lines = body.split('\n').filter((l) => l !== TRIM_NOTE_TAIL && l !== TRIM_NOTE_HEAD);
+  while (lines.length && !lines[0].trim()) lines.shift();
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  const seq = fromEnd ? lines.reverse() : lines;
+  const opener = fromEnd ? /^>>>(\S+ \S+)$/ : /^<<<(\S+ \S+)$/;
+  const closer = fromEnd ? /^<<<(\S+ \S+)$/ : /^>>>(\S+ \S+)$/;
+  const out = [];
+  let used = 0;
+  let open = null;
+  for (const line of seq) {
+    const cost = line.length + 1;
+    if (used + cost > keep) {
+      // One line longer than the budget: its start (a date, a step number)
+      // says more than its end, whichever end the section keeps.
+      if (!out.length) out.push(line.slice(0, keep));
+      break;
+    }
+    out.push(line);
+    used += cost;
+    const o = line.match(opener);
+    if (o) open = o[1];
+    else if (closer.test(line)) open = null;
+  }
+  if (open) out.push((fromEnd ? '<<<' : '>>>') + open);
+  return (fromEnd ? out.reverse() : out).join('\n');
+}
+
 function fitToCeiling(sectionTexts, ceiling, overhead) {
   const budget = ceiling - overhead;
   if (budget <= 0) return sectionTexts;
@@ -313,9 +353,11 @@ function fitToCeiling(sectionTexts, ceiling, overhead) {
       const body = text.slice(nl + 1);
       const keep = Math.max(80, Math.floor(body.length / 2));
       if (keep >= body.length) continue;
-      parts[i] = heading + '\n'
-        + '[trimmed to fit the injection ceiling — most recent content shown; read HANDOFF.md for the rest]\n'
-        + body.slice(-keep);
+      const fromEnd = TAIL_SECTIONS.has(heading.replace(/^##\s+/, '').trim());
+      const kept = trimLines(body, keep, fromEnd);
+      const next = heading + '\n' + (fromEnd ? TRIM_NOTE_TAIL : TRIM_NOTE_HEAD) + '\n' + kept;
+      if (next.length >= text.length) continue;
+      parts[i] = next;
     }
   }
 

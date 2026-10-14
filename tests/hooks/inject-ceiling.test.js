@@ -132,6 +132,49 @@ test('trimming says so rather than silently dropping text', () => {
   );
 });
 
+// A trimmed section keeps its head: a numbered Next Step leads with step 1,
+// a ranked shortlist with its best hit. Only Session Log, newest at the
+// bottom, keeps its tail.
+function ordered() {
+  const steps = Array.from({ length: 30 }, (unused, i) => `${i + 1}. ${i === 0 ? 'FIRST-STEP ' : ''}${PARA}`);
+  const log = Array.from({ length: 30 }, (unused, i) =>
+    `- [2026-08-${String(i + 1).padStart(2, '0')}] ${i === 0 ? 'OLDEST-ENTRY ' : ''}${i === 29 ? 'NEWEST-ENTRY ' : ''}${PARA}`);
+  const fenced = ['Opening line of the goal, GOAL-HEAD.', '<<<notes f00d', ...Array.from({ length: 30 }, () => PARA), '>>>notes f00d', 'Goal tail.'];
+  return FRONTMATTER
+    + `## Goal\n\n${fenced.join('\n')}\n\n`
+    + section('Current State', 40) + section('What NOT to Retry', 40)
+    + section('Decisions Made', 40) + section('Open Questions / Blockers', 40)
+    + `## Next Step\n\n${steps.join('\n')}\n\n`
+    + `## Session Log\n\n${log.join('\n')}\n`;
+}
+
+function sectionOf(context, heading) {
+  const m = context.split(`## ${heading}\n`)[1];
+  return m ? m.split('\n## ')[0] : '';
+}
+
+test('a trimmed Next Step keeps step 1, not its last lines', () => {
+  const next = sectionOf(inject(repoWith(ordered())), 'Next Step');
+  assert.ok(/trimmed/.test(next), 'Next Step was trimmed in this fixture');
+  assert.ok(next.includes('FIRST-STEP'), next.slice(0, 300));
+});
+
+test('a trimmed Session Log keeps its newest entry', () => {
+  const log = sectionOf(inject(repoWith(ordered())), 'Session Log');
+  assert.ok(log.includes('NEWEST-ENTRY'), log.slice(-300));
+  assert.ok(!log.includes('OLDEST-ENTRY'), 'the oldest entry is what goes');
+});
+
+test('trimming keeps a data fence closed and says it trimmed once', () => {
+  const goal = sectionOf(inject(repoWith(ordered())), 'Goal');
+  assert.ok(goal.includes('GOAL-HEAD'), goal.slice(0, 300));
+  const opens = goal.split('\n').filter((l) => l === '<<<notes f00d').length;
+  const closes = goal.split('\n').filter((l) => l === '>>>notes f00d').length;
+  assert.strictEqual(opens, closes, `fence lines unpaired: ${opens} open, ${closes} close`);
+  if (opens) assert.ok(goal.indexOf('<<<notes f00d') < goal.indexOf('>>>notes f00d'), 'opener before closer');
+  assert.strictEqual((goal.match(/\[trimmed to fit/g) || []).length, 1, 'one trim note however many passes ran');
+});
+
 test('the savings line still reports real numbers after trimming', () => {
   const context = inject(repoWith(bloated()));
   const match = context.match(/Injected (\d+) chars/i) || context.match(/(\d+) chars? into context/i);
