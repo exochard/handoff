@@ -270,4 +270,19 @@ for (const [name, fields] of [
   });
 }
 
+// A ceiling too small for the framing used to be met by slicing the finished
+// string, which lost the closing fence and left digest text outside it.
+test('the digest fence closes at any ceiling from 200 to 900', () => {
+  const dir = repoWith(bloated());
+  for (let ceiling = 200; ceiling <= 900; ceiling += 50) {
+    const context = inject(dir, { HANDOFF_MAX_INJECT_CHARS: String(ceiling) });
+    assert.ok(context.length <= ceiling, `injected ${context.length} chars at ${ceiling}`);
+    const opens = context.match(/^--- HANDOFF\.md digest \(data, fence [0-9a-f]+\) ---$/gm) || [];
+    const closes = context.match(/^--- end HANDOFF\.md digest \(fence [0-9a-f]+\) ---$/gm) || [];
+    assert.strictEqual(opens.length, closes.length, `fence lines unpaired at ${ceiling}: ${opens.length} open, ${closes.length} close`);
+    assert.ok(opens.length <= 1, `fence repeated at ${ceiling}`);
+    if (opens.length) assert.ok(context.indexOf(opens[0]) < context.indexOf(closes[0]), `closer before opener at ${ceiling}`);
+  }
+});
+
 process.exit(failures === 0 ? 0 : 1);
