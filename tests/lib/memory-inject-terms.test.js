@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
+const { parseFrontmatter } = require(path.join(__dirname, '..', '..', 'hooks', 'scripts', 'lib', 'frontmatter.js'));
 const { buildRecallTerms } = require(path.join(__dirname, '..', '..', 'hooks', 'scripts', 'lib', 'memory-inject.js'));
 const {
   createTempGitRepo,
@@ -55,6 +56,23 @@ test('a project equal to the repo name is not repeated', () => {
   cleanupDirs.push(dir);
   const name = path.basename(dir);
   assert.deepStrictEqual(buildRecallTerms(dir, { goal: 'G', project: name }), [name, 'G']);
+});
+
+test('a project differing from the repo name only by case is not repeated', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  const name = path.basename(dir);
+  assert.deepStrictEqual(buildRecallTerms(dir, { goal: 'G', project: name.toUpperCase() }), [name, 'G']);
+});
+
+test('digest fields parsed from a real HANDOFF.md reach the recall terms', () => {
+  const dir = createTempNonGitDir();
+  cleanupDirs.push(dir);
+  const raw = ['---', 'schema_version: 1', 'project: Parsed-Project', 'goal: "Parsed goal"',
+    'next_step: Parsed next step', '---', '# Body', ''].join('\n');
+  const { ok, data } = parseFrontmatter(raw);
+  assert.ok(ok);
+  assert.deepStrictEqual(buildRecallTerms(dir, data), [path.basename(dir), 'Parsed goal', 'Parsed next step', 'Parsed-Project']);
 });
 
 test('commit subjects stay capped at 5 and come after project', () => {

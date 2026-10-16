@@ -89,9 +89,13 @@ function skipNote(where, reason) {
 function buildRecallTerms(root, digest = {}) {
   const { recentCommitSubjects } = require('./git.js');
   const terms = [];
+  const seen = new Set();
   const push = (t) => {
     const s = String(t || '').trim();
-    if (s && !terms.includes(s)) terms.push(s);
+    if (s && !seen.has(s.toLowerCase())) {
+      seen.add(s.toLowerCase());
+      terms.push(s);
+    }
   };
   push(path.basename(root));
   push(digest.branch);
