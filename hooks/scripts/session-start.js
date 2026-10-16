@@ -170,26 +170,31 @@ const FENCE_OPEN_RE = /^--- HANDOFF\.md (?:digest )?\(data, fence ([0-9a-f]+)\) 
  * announcement is plugin text, not repository content, and rides outside it.
  * Text past the ceiling is cut inside the data fence: the closing fence line
  * and what follows it keep their room, then the fenced body gives way. When
- * not even the framing and both fence lines fit, no fence line is emitted
- * and no fenced content with it. */
+ * not even the framing, both fence lines and the note fit, only the text
+ * before the opener is kept: no fence line is emitted and no fenced content
+ * with it. Every cut carries CEILING_NOTE, trimmed only when the ceiling is
+ * smaller than the note itself. */
 function capToCeiling(text) {
   const ceiling = getMaxInject();
   if (text.length <= ceiling) return text;
   const open = FENCE_OPEN_RE.exec(text);
+  const unfenced = () => {
+    const framing = open ? text.slice(0, open.index) : text;
+    return (framing.slice(0, Math.max(0, ceiling - CEILING_NOTE.length)) + CEILING_NOTE).slice(0, ceiling);
+  };
   const openEnd = open ? open.index + open[0].length : -1;
   const close = open
     && new RegExp(`^--- end HANDOFF\\.md (?:digest )?\\(fence ${open[1]}\\) ---$`, 'm').exec(text.slice(openEnd));
-  if (!close) return text.slice(0, Math.max(0, ceiling - CEILING_NOTE.length)) + CEILING_NOTE;
+  if (!close) return unfenced();
   const closeIdx = openEnd + close.index;
   const head = text.slice(0, openEnd);
   const body = text.slice(openEnd, closeIdx);
   const afterCloser = text.slice(closeIdx + close[0].length);
-  const spare = ceiling - head.length - 1 - close[0].length;
-  if (spare < 0) return (text.slice(0, text.indexOf('\n')) + afterCloser).slice(0, ceiling);
-  if (afterCloser.length > spare) return `${head}\n${close[0]}${afterCloser.slice(0, spare)}`;
-  const bodyRoom = spare - afterCloser.length - CEILING_NOTE.length - 1;
-  const cut = bodyRoom > 0 ? body.slice(0, bodyRoom) + CEILING_NOTE : '';
-  return `${head}${cut}\n${close[0]}${afterCloser}`;
+  const spare = ceiling - head.length - 1 - close[0].length - CEILING_NOTE.length;
+  if (spare < 0) return unfenced();
+  const keptAfter = afterCloser.slice(0, spare);
+  const cut = body.slice(0, spare - keptAfter.length) + CEILING_NOTE;
+  return `${head}${cut}\n${close[0]}${keptAfter}`;
 }
 
 function finish(additionalContext) {
