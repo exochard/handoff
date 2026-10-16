@@ -81,20 +81,27 @@ function skipNote(where, reason) {
 }
 
 /**
- * Recall seed terms: repo name, branch, HANDOFF goal line, and up to 5
- * recent commit subjects. Deduped, order-preserving, mechanically
+ * Recall seed terms: repo name, branch, HANDOFF goal line, next step and
+ * project, then up to 5 recent commit subjects (the cap on git-derived terms;
+ * outside a git repo the goal, next step and project carry the query). Deduped, order-preserving, mechanically
  * derived — the query is "what does THIS task look like", not English.
  */
 function buildRecallTerms(root, digest = {}) {
   const { recentCommitSubjects } = require('./git.js');
   const terms = [];
+  const seen = new Set();
   const push = (t) => {
     const s = String(t || '').trim();
-    if (s && !terms.includes(s)) terms.push(s);
+    if (s && !seen.has(s.toLowerCase())) {
+      seen.add(s.toLowerCase());
+      terms.push(s);
+    }
   };
   push(path.basename(root));
   push(digest.branch);
   push(digest.goal);
+  push(digest.next_step);
+  push(digest.project);
   for (const subject of recentCommitSubjects(root, 5)) push(subject);
   return terms;
 }
