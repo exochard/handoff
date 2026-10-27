@@ -470,11 +470,11 @@ function main() {
   // in this file treats a null sessionsBlock as "nothing extra to inject".
   const sessionsBlock = buildSessionsBlock(root, { sessionId, transcriptPath });
 
-  // Opt-in: no repository gets a git hook unless HANDOFF_POST_COMMIT=1.
-  // Hooks installed earlier stay as they are.
+  // Opt-in: no repository gets a new git hook unless HANDOFF_POST_COMMIT=1.
+  // A hook installed earlier is still kept pointing at this version's script.
   try {
     const optedIn = String(process.env.HANDOFF_POST_COMMIT || '').trim() === '1';
-    const hookResult = optedIn ? ensurePostCommitHook(root, path.join(__dirname, 'post-commit-staleness.js')) : null;
+    const hookResult = ensurePostCommitHook(root, path.join(__dirname, 'post-commit-staleness.js'), { installNew: optedIn });
     if (hookResult && hookResult.firstInstall) {
       pendingHookAnnouncement =
         '[handoff] Installed a post-commit git hook in this project ' +

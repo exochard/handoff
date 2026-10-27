@@ -72,7 +72,10 @@ function extractBlock(content) {
   return found ? found.text : null;
 }
 
-function ensurePostCommitHook(root, scriptAbsPath) {
+// `installNew: false` still repairs a hook installed earlier (script path,
+// executable bit, legacy markers) but never writes a hook into a repo
+// that has none.
+function ensurePostCommitHook(root, scriptAbsPath, { installNew = true } = {}) {
   try {
     if (process.env.HANDOFF_DISABLE_POST_COMMIT_HOOK) {
       return { status: 'disabled', firstInstall: false };
@@ -98,6 +101,7 @@ function ensurePostCommitHook(root, scriptAbsPath) {
     const hookPath = path.join(hooksDir, 'post-commit');
 
     if (!fs.existsSync(hookPath)) {
+      if (!installNew) return { status: 'not-opted-in', firstInstall: false };
       fs.mkdirSync(hooksDir, { recursive: true });
       fs.writeFileSync(hookPath, hookFileContent(scriptAbsPath), 'utf8');
       fs.chmodSync(hookPath, 0o755);

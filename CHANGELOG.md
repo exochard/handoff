@@ -9,7 +9,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - The prompt router logs only decisions that inject a note, and renames
   router-log.jsonl to router-log.jsonl.1 once it passes 256 KB.
 - The post-commit staleness hook is installed, and announced, only when
-  HANDOFF_POST_COMMIT=1 is set. Hooks already installed are left alone.
+  HANDOFF_POST_COMMIT=1 is set. Hooks already installed keep being repaired
+  (script path, executable bit), so an upgrade does not leave them dangling.
 - SessionStart with source "resume" no longer re-injects the digest; the
   resumed transcript already holds it. Session notes and the drift
   warning (branch or commit moved since HANDOFF.md was written) still arrive.
