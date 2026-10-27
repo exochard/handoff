@@ -34,9 +34,10 @@
  * HANDOFF_ROUTER=off is the kill switch. Never throws across the hook
  * boundary.
  *
- * Every decision is appended to <store dir>/router-log.jsonl so precision
- * can be measured later against what the session actually used. The log
- * holds the decision, not the prompt.
+ * Each decision that injects is appended to <store dir>/router-log.jsonl so
+ * precision can be measured later against what the session actually used.
+ * The log holds the decision, not the prompt; past 256 KB it is renamed to
+ * router-log.jsonl.1, replacing any older one.
  */
 const fs = require('fs');
 const os = require('os');
@@ -98,11 +99,19 @@ function isSystemGenerated(prompt) {
   return SYSTEM_PREFIXES.some((s) => p.startsWith(s));
 }
 
+const LOG_ROTATE_BYTES = 256 * 1024;
+
 function logDecision(decision) {
   try {
     const dir = String(process.env.HANDOFF_MEMORY_DIR || '').trim() || path.join(os.homedir(), '.local', 'share', 'handoff');
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, 'router-log.jsonl'), JSON.stringify(decision) + '\n');
+    const file = path.join(dir, 'router-log.jsonl');
+    try {
+      if (fs.statSync(file).size > LOG_ROTATE_BYTES) fs.renameSync(file, file + '.1');
+    } catch {
+      /* no log yet */
+    }
+    fs.appendFileSync(file, JSON.stringify(decision) + '\n');
   } catch {
     /* the log is for measurement; losing a line loses nothing else */
   }
@@ -157,7 +166,7 @@ function route(payload) {
   // otherwise log a row on every prompt.
   if (!index || !index.notes.length) return null;
   const decision = decide(index, prompt);
-  logDecision({
+  if (decision.recall) logDecision({
     ts: new Date().toISOString(),
     session: payload.session_id || null,
     recall: decision.recall,

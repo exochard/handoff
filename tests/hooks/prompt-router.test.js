@@ -109,15 +109,24 @@ test('the default threshold is the calibrated 0.8; HANDOFF_ROUTER_THRESHOLD stil
   }
 });
 
-test('a prompt the notes do not cover injects nothing and still logs the decision', () => {
-  const before = fs.existsSync(path.join(storeDir, 'router-log.jsonl')) ? fs.readFileSync(path.join(storeDir, 'router-log.jsonl'), 'utf8').split('\n').filter(Boolean).length : 0;
+test('a prompt the notes do not cover injects nothing and logs nothing', () => {
+  const logPath = path.join(storeDir, 'router-log.jsonl');
+  const count = () => (fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8').split('\n').filter(Boolean).length : 0);
+  const before = count();
   const out = run({ prompt: 'please rename the parser variable and rerun the unit suite for me', session_id: 's1', cwd: os.tmpdir() });
   assert.strictEqual(out, '');
-  const lines = fs.readFileSync(path.join(storeDir, 'router-log.jsonl'), 'utf8').split('\n').filter(Boolean);
-  assert.strictEqual(lines.length, before + 1);
-  const last = JSON.parse(lines[lines.length - 1]);
-  assert.strictEqual(last.recall, false);
-  assert.ok(!('prompt' in last), 'the log holds the decision, not the prompt');
+  assert.strictEqual(count(), before, 'only decisions that inject are logged');
+});
+
+test('a log past 256 KB is renamed to router-log.jsonl.1 before the next row', () => {
+  const logPath = path.join(storeDir, 'router-log.jsonl');
+  fs.writeFileSync(logPath + '.1', 'older\n');
+  fs.writeFileSync(logPath, 'x'.repeat(256 * 1024 + 1) + '\n');
+  assert.ok(run({ prompt: 'open the parallel lanes as split panes', cwd: os.tmpdir() }) !== '');
+  assert.ok(fs.readFileSync(logPath + '.1', 'utf8').startsWith('xxxx'), 'the full log replaced the older one');
+  const lines = fs.readFileSync(logPath, 'utf8').split('\n').filter(Boolean);
+  assert.strictEqual(lines.length, 1);
+  assert.strictEqual(JSON.parse(lines[0]).recall, true);
 });
 
 test('prompts the harness writes are skipped without a decision', () => {
@@ -377,7 +386,7 @@ test('the router injects the covering note alone, under its own confidence, and 
   }
 });
 
-test('when no single note covers the prompt the router is silent, and the row says how close it came', () => {
+test('when no single note covers the prompt the router is silent and logs no row', () => {
   const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-split-tree-'));
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-split-store-'));
   try {
@@ -392,10 +401,7 @@ test('when no single note covers the prompt the router is silent, and the row sa
     });
     assert.strictEqual(r.status, 0, r.stderr);
     assert.strictEqual(r.stdout, '');
-    const row = JSON.parse(fs.readFileSync(path.join(store, 'router-log.jsonl'), 'utf8').trim().split('\n').pop());
-    assert.strictEqual(row.recall, false);
-    assert.ok(row.confidence > 0 && row.confidence < router.DEFAULT_THRESHOLD, `best coverage ${row.confidence}`);
-    assert.deepStrictEqual(row.notes, []);
+    assert.ok(!fs.existsSync(path.join(store, 'router-log.jsonl')), 'a non-injecting decision is not logged');
   } finally {
     fs.rmSync(tree, { recursive: true, force: true });
     fs.rmSync(store, { recursive: true, force: true });
