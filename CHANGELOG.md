@@ -2,7 +2,7 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## handoff 3.4.0 — 2026-10-27
 
 ### Changed
 
