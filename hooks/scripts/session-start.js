@@ -490,8 +490,18 @@ function main() {
     // Never let hook installation or its announcement break session start.
   }
 
-  // A resumed transcript already holds the digest injected when it began.
-  if (source === 'resume') finish(sessionsBlock);
+  // A resumed transcript already holds the digest injected when it began, but
+  // the branch may have moved since, so the drift warning still runs.
+  if (source === 'resume') {
+    let drift = null;
+    try {
+      const { ok, data } = parseFrontmatter(fs.readFileSync(handoffPath(root), 'utf8'));
+      if (ok) drift = computeDrift(root, data || {});
+    } catch {
+      // No readable HANDOFF.md: nothing to compare.
+    }
+    finish([drift, sessionsBlock].filter(Boolean).join('\n\n') || undefined);
+  }
 
   const filePath = handoffPath(root);
 

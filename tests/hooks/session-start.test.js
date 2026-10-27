@@ -681,6 +681,17 @@ test('resume does not re-inject the digest the transcript already holds', () => 
   assert.ok(!(additionalContextOf(resumed) || '').includes('[handoff:session-start]'));
 });
 
+test('resume still warns about drift and nothing else from the digest', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+  writeHandoff(dir, v2Fixture({ branch: 'some-other-branch', sha: '0'.repeat(40) }));
+  const ctx = additionalContextOf(run(dir, { source: 'resume' })) || '';
+  assert.ok(ctx.includes('DRIFT WARNING'), `expected a drift warning, got:\n${ctx}`);
+  assert.ok(!ctx.includes('[handoff:session-start]'), 'digest must not be re-injected');
+});
+
 // --- Claude Code SessionStart semantics (v2.1.x hooks reference) ---
 
 function hookOutputOf(result) {

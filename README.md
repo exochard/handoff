@@ -50,7 +50,7 @@ agent picks this up next), not documentation for the repo.
   (zero LLM judgment) git-state checkpoint to `.handoff/checkpoint.json` — not a reminder
   anyone has to act on, an actual safety net that's there whether or not you remembered
   to run `/handoff`.
-- A plain `git` `post-commit` hook (installed when you set , local to your clone,
+- A plain `git` `post-commit` hook (installed when you set `HANDOFF_POST_COMMIT=1`, local to your clone,
   never committed) nudges you in the terminal if `HANDOFF.md` falls behind `HEAD` — the
   one check here that runs independent of any Claude Code session being open at all.
 

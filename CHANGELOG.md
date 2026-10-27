@@ -11,7 +11,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - The post-commit staleness hook is installed, and announced, only when
   HANDOFF_POST_COMMIT=1 is set. Hooks already installed are left alone.
 - SessionStart with source "resume" no longer re-injects the digest; the
-  resumed transcript already holds it. Session notes still arrive.
+  resumed transcript already holds it. Session notes and the drift
+  warning (branch or commit moved since HANDOFF.md was written) still arrive.
 
 ## handoff 3.3.3 — 2026-10-14
 
