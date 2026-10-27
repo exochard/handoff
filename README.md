@@ -291,8 +291,9 @@ Three things then happen, none of them a model call:
   are skipped without a decision: they carry too few distinct tokens for the
   score to mean anything. At the first threshold, 0.55, a week of the
   router log showed 2 of 16 scorable recalls carrying a note the session
-  used, so the default is now 0.8. Every decision is logged to
-  `router-log.jsonl` so precision can be measured against what the session
+  used, so the default is now 0.8. Only decisions that inject a
+  note are logged to `router-log.jsonl` (renamed to `router-log.jsonl.1`
+  past 256 KB), so precision can be measured against what the session
   then read. `HANDOFF_ROUTER=off`, `HANDOFF_ROUTER_THRESHOLD`,
   `HANDOFF_ROUTER_BUDGET` tune or silence it.
 - **Session-start tier**: the recall terms (repo, branch, goal, recent

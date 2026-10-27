@@ -13,6 +13,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - SessionStart with source "resume" no longer re-injects the digest; the
   resumed transcript already holds it. Session notes and the drift
   warning (branch or commit moved since HANDOFF.md was written) still arrive.
+  The HANDOFF.md file watch is still registered on resume.
 
 ## handoff 3.3.3 — 2026-10-14
 
