@@ -469,6 +469,41 @@ test('no drift: recorded branch/sha match actual working tree -> no DRIFT WARNIN
   assert.ok(!ctx.includes('DRIFT WARNING'), `expected no drift warning, got:\n${ctx}`);
 });
 
+test('no drift: abbreviated recorded sha equal to HEAD prefix -> no DRIFT WARNING', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+  const actualBranch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+    cwd: dir,
+    encoding: 'utf8',
+  }).trim();
+  const actualSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+
+  writeHandoff(dir, v2Fixture({ branch: actualBranch, sha: actualSha.slice(0, 9).toUpperCase() }));
+  const ctx = additionalContextOf(run(dir));
+  assert.ok(!ctx.includes('DRIFT WARNING'), `expected no drift warning, got:\n${ctx}`);
+});
+
+test('drift: real older recorded sha still warns with commits-behind count', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+  const older = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+  fs.writeFileSync(path.join(dir, 'b.txt'), 'more\n');
+  commit(dir, 'second');
+  const actualBranch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+    cwd: dir,
+    encoding: 'utf8',
+  }).trim();
+
+  writeHandoff(dir, v2Fixture({ branch: actualBranch, sha: older.slice(0, 9) }));
+  const ctx = additionalContextOf(run(dir));
+  assert.ok(ctx.includes('DRIFT WARNING'), `expected a drift warning, got:\n${ctx}`);
+  assert.ok(ctx.includes('1 commit(s) behind'), `expected 1 commit behind, got:\n${ctx}`);
+});
+
 test('non-git dir: no drift section even if branch/commit_sha recorded in digest', () => {
   const dir = createTempNonGitDir();
   cleanupDirs.push(dir);

@@ -270,4 +270,41 @@ for (const [name, fields] of [
   });
 }
 
+// A ceiling too small for the framing used to be met by slicing the finished
+// string, which lost the closing fence and left digest text outside it. Each
+// sweep forces every shape: a cut body inside the fence, and no fence at all.
+const MARK = 'BODYMARK7731';
+const OPEN_RE = /^--- HANDOFF\.md (?:digest )?\(data, fence [0-9a-f]+\) ---$/gm;
+const CLOSE_RE = /^--- end HANDOFF\.md (?:digest )?\(fence [0-9a-f]+\) ---$/gm;
+for (const [format, content] of [
+  ['digest', bloated().replace('## Goal\n\n', `## Goal\n\n${MARK} `)],
+  ['legacy', `# HANDOFF\n\n${MARK} ` + LONG_PROSE],
+]) {
+  test(`${format}: the fence closes, the note shows and the body stays inside at any ceiling`, () => {
+    const dir = repoWith(content);
+    const shapes = new Set();
+    for (let ceiling = 100; ceiling <= 900; ceiling += 25) {
+      const context = inject(dir, { HANDOFF_MAX_INJECT_CHARS: String(ceiling) });
+      const at = `at ${ceiling}`;
+      assert.ok(context.length <= ceiling, `injected ${context.length} chars ${at}`);
+      assert.match(context, /truncated at the injection ceiling/, `no truncation note ${at}`);
+      const opens = context.match(OPEN_RE) || [];
+      const closes = context.match(CLOSE_RE) || [];
+      assert.strictEqual(opens.length, closes.length, `fence lines unpaired ${at}: ${opens.length} open, ${closes.length} close`);
+      assert.ok(opens.length <= 1, `fence repeated ${at}`);
+      if (opens.length) {
+        const from = context.indexOf(opens[0]);
+        const to = context.indexOf(closes[0]);
+        assert.ok(from < to, `closer before opener ${at}`);
+        assert.ok(!context.slice(0, from).includes(MARK) && !context.slice(to).includes(MARK), `body marker outside the fence ${at}`);
+        shapes.add('fenced');
+      } else {
+        assert.ok(!context.includes(MARK), `body marker with no fence ${at}`);
+        shapes.add('unfenced');
+      }
+    }
+    assert.deepStrictEqual([...shapes].sort(), ['fenced', 'unfenced'], `sweep did not reach every shape: ${[...shapes]}`);
+  });
+}
+
 process.exit(failures === 0 ? 0 : 1);
