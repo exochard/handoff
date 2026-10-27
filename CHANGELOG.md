@@ -2,6 +2,18 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.4.1 — 2026-10-27
+
+### Fixed
+
+- A recorded commit written as an abbreviated sha counts as the same commit, so it no longer raises a drift warning.
+- The digest fence closes, and the truncation note keeps its fence pair, at any injection ceiling, however small.
+- Recall terms are deduplicated without regard to case.
+
+### Changed
+
+- Session-start recall also seeds its query from the Next Step and the project name.
+
 ## handoff 3.4.0 — 2026-10-27
 
 ### Changed
