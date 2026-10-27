@@ -470,8 +470,11 @@ function main() {
   // in this file treats a null sessionsBlock as "nothing extra to inject".
   const sessionsBlock = buildSessionsBlock(root, { sessionId, transcriptPath });
 
+  // Opt-in: no repository gets a git hook unless HANDOFF_POST_COMMIT=1.
+  // Hooks installed earlier stay as they are.
   try {
-    const hookResult = ensurePostCommitHook(root, path.join(__dirname, 'post-commit-staleness.js'));
+    const optedIn = String(process.env.HANDOFF_POST_COMMIT || '').trim() === '1';
+    const hookResult = optedIn ? ensurePostCommitHook(root, path.join(__dirname, 'post-commit-staleness.js')) : null;
     if (hookResult && hookResult.firstInstall) {
       pendingHookAnnouncement =
         '[handoff] Installed a post-commit git hook in this project ' +
@@ -486,6 +489,9 @@ function main() {
   } catch {
     // Never let hook installation or its announcement break session start.
   }
+
+  // A resumed transcript already holds the digest injected when it began.
+  if (source === 'resume') finish(sessionsBlock);
 
   const filePath = handoffPath(root);
 
