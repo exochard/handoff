@@ -692,6 +692,16 @@ test('resume still warns about drift and nothing else from the digest', () => {
   assert.ok(!ctx.includes('[handoff:session-start]'), 'digest must not be re-injected');
 });
 
+test('resume still emits the HANDOFF.md watchPaths', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+  writeHandoff(dir, v2Fixture({ branch: 'some-other-branch', sha: '0'.repeat(40) }));
+  const out = hookOutputOf(run(dir, { source: 'resume' }));
+  assert.deepStrictEqual(out.watchPaths, [path.join(fs.realpathSync(dir), 'HANDOFF.md')]);
+});
+
 // --- Claude Code SessionStart semantics (v2.1.x hooks reference) ---
 
 function hookOutputOf(result) {

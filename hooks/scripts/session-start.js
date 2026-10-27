@@ -494,6 +494,7 @@ function main() {
   // the branch may have moved since, so the drift warning still runs.
   if (source === 'resume') {
     let drift = null;
+    if (fs.existsSync(handoffPath(root))) sessionExtras.watchPaths = [path.resolve(handoffPath(root))];
     try {
       const { ok, data } = parseFrontmatter(fs.readFileSync(handoffPath(root), 'utf8'));
       if (ok) drift = computeDrift(root, data || {});
