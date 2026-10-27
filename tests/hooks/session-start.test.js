@@ -616,7 +616,7 @@ test('post-commit hook: first run in a git repo installs it with the right embed
   const dir = createTempGitRepo();
   cleanupDirs.push(dir);
 
-  const result = run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  const result = run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '', HANDOFF_POST_COMMIT: '1' } });
   assert.strictEqual(result.status, 0);
 
   const hookContent = fs.readFileSync(installedHookPath(dir), 'utf8');
@@ -628,10 +628,10 @@ test('post-commit hook: second run is idempotent (file unchanged)', () => {
   const dir = createTempGitRepo();
   cleanupDirs.push(dir);
 
-  run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '', HANDOFF_POST_COMMIT: '1' } });
   const before = fs.readFileSync(installedHookPath(dir), 'utf8');
 
-  run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '', HANDOFF_POST_COMMIT: '1' } });
   const after = fs.readFileSync(installedHookPath(dir), 'utf8');
 
   assert.strictEqual(after, before);
@@ -645,7 +645,7 @@ test('post-commit hook: a foreign pre-seeded hook survives untouched', () => {
   const foreignContent = '#!/bin/sh\necho "not kairos"\n';
   fs.writeFileSync(installedHookPath(dir), foreignContent, 'utf8');
 
-  run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '', HANDOFF_POST_COMMIT: '1' } });
 
   assert.strictEqual(fs.readFileSync(installedHookPath(dir), 'utf8'), foreignContent);
 });
@@ -654,13 +654,52 @@ test('post-commit hook: one-time install announcement appears on run 1, not on r
   const dir = createTempGitRepo();
   cleanupDirs.push(dir);
 
-  const first = run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  const first = run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '', HANDOFF_POST_COMMIT: '1' } });
   const firstCtx = additionalContextOf(first) || '';
   assert.ok(firstCtx.includes('Installed a post-commit git hook'));
 
-  const second = run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '' } });
+  const second = run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '', HANDOFF_POST_COMMIT: '1' } });
   const secondCtx = additionalContextOf(second) || '';
   assert.ok(!secondCtx.includes('Installed a post-commit git hook'));
+});
+
+test('post-commit hook: without HANDOFF_POST_COMMIT=1 nothing is installed or announced', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+
+  const result = run(dir, { env: { HANDOFF_DISABLE_POST_COMMIT_HOOK: '', HANDOFF_POST_COMMIT: '' } });
+  assert.strictEqual(result.status, 0);
+  assert.ok(!fs.existsSync(installedHookPath(dir)));
+  assert.ok(!(additionalContextOf(result) || '').includes('post-commit'));
+});
+
+test('resume does not re-inject the digest the transcript already holds', () => {
+  const dir = v2FixtureWithHeadings();
+  const startup = run(dir, { source: 'startup' });
+  assert.ok((additionalContextOf(startup) || '').includes('[handoff:session-start]'));
+  const resumed = run(dir, { source: 'resume' });
+  assert.ok(!(additionalContextOf(resumed) || '').includes('[handoff:session-start]'));
+});
+
+test('resume still warns about drift and nothing else from the digest', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+  writeHandoff(dir, v2Fixture({ branch: 'some-other-branch', sha: '0'.repeat(40) }));
+  const ctx = additionalContextOf(run(dir, { source: 'resume' })) || '';
+  assert.ok(ctx.includes('DRIFT WARNING'), `expected a drift warning, got:\n${ctx}`);
+  assert.ok(!ctx.includes('[handoff:session-start]'), 'digest must not be re-injected');
+});
+
+test('resume still emits the HANDOFF.md watchPaths', () => {
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
+  commit(dir, 'initial');
+  writeHandoff(dir, v2Fixture({ branch: 'some-other-branch', sha: '0'.repeat(40) }));
+  const out = hookOutputOf(run(dir, { source: 'resume' }));
+  assert.deepStrictEqual(out.watchPaths, [path.join(fs.realpathSync(dir), 'HANDOFF.md')]);
 });
 
 // --- Claude Code SessionStart semantics (v2.1.x hooks reference) ---
@@ -714,7 +753,7 @@ test('never emits hookSpecificOutput.sessionTitle — Claude Code names sessions
   assert.strictEqual(out.sessionTitle, undefined);
   assert.ok(out.additionalContext.includes('HANDOFF digest:'));
 
-  assert.strictEqual(hookOutputOf(run(dir, { source: 'resume' })).sessionTitle, undefined);
+  assert.strictEqual((hookOutputOf(run(dir, { source: 'resume' })) || {}).sessionTitle, undefined);
   assert.strictEqual(hookOutputOf(run(dir, { source: 'clear' })).sessionTitle, undefined);
   assert.strictEqual(hookOutputOf(run(dir, { source: 'compact' })).sessionTitle, undefined);
 });

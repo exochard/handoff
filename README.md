@@ -50,7 +50,7 @@ agent picks this up next), not documentation for the repo.
   (zero LLM judgment) git-state checkpoint to `.handoff/checkpoint.json` — not a reminder
   anyone has to act on, an actual safety net that's there whether or not you remembered
   to run `/handoff`.
-- A plain `git` `post-commit` hook (installed automatically, local to your clone,
+- A plain `git` `post-commit` hook (installed when you set `HANDOFF_POST_COMMIT=1`, local to your clone,
   never committed) nudges you in the terminal if `HANDOFF.md` falls behind `HEAD` — the
   one check here that runs independent of any Claude Code session being open at all.
 
@@ -143,6 +143,8 @@ Optional env vars:
 - `HANDOFF_POST_COMMIT_STALE_HOURS` (default `24`) — how long the recorded state can go
   unrefreshed, elapsed-time-wise, before the same nudge fires (either threshold alone is
   enough to trigger it).
+- `HANDOFF_POST_COMMIT` (unset by default) — set to `1` to let `SessionStart` install the
+  post-commit hook; without it nothing is installed or announced.
 - `HANDOFF_DISABLE_POST_COMMIT_HOOK` (unset by default) — set to any non-empty value to
   stop `SessionStart` from installing or maintaining the post-commit hook at all, and
   leave any hook already installed exactly as it is.
@@ -184,7 +186,7 @@ Optional env vars:
   when they disagree, rather than presenting stale state as current.
 - **Staleness detection independent of any session being open.** Every check above only
   runs *inside* a live Claude Code session — nothing catches `HANDOFF.md` going stale if
-  no session reopens to notice. `SessionStart` also installs (idempotently, and only
+  no session reopens to notice. `SessionStart` also installs, when `HANDOFF_POST_COMMIT=1` is set (idempotently, and only
   into a project's own local `.git/hooks/post-commit` — never committed, never touching
   a repo that already has its own hook or a custom `core.hooksPath`) a plain git
   `post-commit` hook: zero LLM calls, it just compares the recorded commit/timestamp
@@ -289,8 +291,9 @@ Three things then happen, none of them a model call:
   are skipped without a decision: they carry too few distinct tokens for the
   score to mean anything. At the first threshold, 0.55, a week of the
   router log showed 2 of 16 scorable recalls carrying a note the session
-  used, so the default is now 0.8. Every decision is logged to
-  `router-log.jsonl` so precision can be measured against what the session
+  used, so the default is now 0.8. Only decisions that inject a
+  note are logged to `router-log.jsonl` (renamed to `router-log.jsonl.1`
+  past 256 KB), so precision can be measured against what the session
   then read. `HANDOFF_ROUTER=off`, `HANDOFF_ROUTER_THRESHOLD`,
   `HANDOFF_ROUTER_BUDGET` tune or silence it.
 - **Session-start tier**: the recall terms (repo, branch, goal, recent

@@ -95,6 +95,21 @@ test('path bump: only the marker-delimited block changes, surrounding content su
   assert.ok(!finalContent.includes(oldPath));
 });
 
+test('installNew false: no hook is written, but an earlier one still follows a path bump', () => {
+  const fresh = createTempGitRepo();
+  cleanupDirs.push(fresh);
+  const result = ensurePostCommitHook(fresh, '/abs/new/post-commit-staleness.js', { installNew: false });
+  assert.strictEqual(result.status, 'not-opted-in');
+  assert.ok(!fs.existsSync(hookPathOf(fresh)));
+
+  const dir = createTempGitRepo();
+  cleanupDirs.push(dir);
+  ensurePostCommitHook(dir, '/abs/old/post-commit-staleness.js');
+  const bumped = ensurePostCommitHook(dir, '/abs/new/post-commit-staleness.js', { installNew: false });
+  assert.strictEqual(bumped.status, 'updated');
+  assert.ok(fs.readFileSync(hookPathOf(dir), 'utf8').includes('/abs/new/post-commit-staleness.js'));
+});
+
 test('foreign hook: a pre-existing post-commit without our markers is left byte-for-byte untouched', () => {
   const dir = createTempGitRepo();
   cleanupDirs.push(dir);

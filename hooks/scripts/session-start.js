@@ -470,8 +470,11 @@ function main() {
   // in this file treats a null sessionsBlock as "nothing extra to inject".
   const sessionsBlock = buildSessionsBlock(root, { sessionId, transcriptPath });
 
+  // Opt-in: no repository gets a new git hook unless HANDOFF_POST_COMMIT=1.
+  // A hook installed earlier is still kept pointing at this version's script.
   try {
-    const hookResult = ensurePostCommitHook(root, path.join(__dirname, 'post-commit-staleness.js'));
+    const optedIn = String(process.env.HANDOFF_POST_COMMIT || '').trim() === '1';
+    const hookResult = ensurePostCommitHook(root, path.join(__dirname, 'post-commit-staleness.js'), { installNew: optedIn });
     if (hookResult && hookResult.firstInstall) {
       pendingHookAnnouncement =
         '[handoff] Installed a post-commit git hook in this project ' +
@@ -485,6 +488,20 @@ function main() {
     }
   } catch {
     // Never let hook installation or its announcement break session start.
+  }
+
+  // A resumed transcript already holds the digest injected when it began, but
+  // the branch may have moved since, so the drift warning still runs.
+  if (source === 'resume') {
+    let drift = null;
+    if (fs.existsSync(handoffPath(root))) sessionExtras.watchPaths = [path.resolve(handoffPath(root))];
+    try {
+      const { ok, data } = parseFrontmatter(fs.readFileSync(handoffPath(root), 'utf8'));
+      if (ok) drift = computeDrift(root, data || {});
+    } catch {
+      // No readable HANDOFF.md: nothing to compare.
+    }
+    finish([drift, sessionsBlock].filter(Boolean).join('\n\n') || undefined);
   }
 
   const filePath = handoffPath(root);
