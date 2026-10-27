@@ -55,12 +55,28 @@ function formatDigestBlock(digest) {
   return lines.join('\n');
 }
 
+// HANDOFF.md records an abbreviated sha while HEAD is the full one, so a
+// prefix match (7+ chars, case-insensitive) counts as the same commit.
+function sameCommit(recorded, actual) {
+  const a = String(recorded).toLowerCase();
+  const b = String(actual).toLowerCase();
+  if (a === b) return true;
+  const short = a.length <= b.length ? a : b;
+  const long = a.length <= b.length ? b : a;
+  return short.length >= 7 && long.startsWith(short);
+}
+
 function formatDriftWarning(digest, actualBranch, actualSha, commitsAheadOrNull) {
+  const branchDrift = Boolean(digest.branch && actualBranch && digest.branch !== actualBranch);
+  const shaDrift = Boolean(
+    digest.commit_sha && actualSha && !sameCommit(digest.commit_sha, actualSha)
+  );
+  if (!branchDrift && !shaDrift) return null;
   const parts = ['DRIFT WARNING: recorded state no longer matches the working tree.'];
-  if (digest.branch && actualBranch && digest.branch !== actualBranch) {
+  if (branchDrift) {
     parts.push(`  recorded branch: ${clip(digest.branch)} — actual branch: ${clip(actualBranch)}`);
   }
-  if (digest.commit_sha && actualSha && digest.commit_sha !== actualSha) {
+  if (shaDrift) {
     if (commitsAheadOrNull === null) {
       parts.push(
         `  recorded commit ${shortSha(digest.commit_sha)} is unreachable from HEAD ` +
@@ -125,6 +141,7 @@ module.exports = {
   MARKER_LEGACY,
   formatDigestBlock,
   formatDriftWarning,
+  sameCommit,
   formatCompactCheckpointBlock,
   formatWithheldSections,
   formatSavingsLine,

@@ -73,6 +73,7 @@ const {
   MARKER_LEGACY,
   formatDigestBlock,
   formatDriftWarning,
+  sameCommit,
   formatCompactCheckpointBlock,
   formatWithheldSections,
   formatSavingsLine,
@@ -219,7 +220,7 @@ function computeDrift(root, digest) {
     digest.branch && actualBranch && digest.branch !== actualBranch
   );
   const shaMismatch = Boolean(
-    digest.commit_sha && actualSha && digest.commit_sha !== actualSha
+    digest.commit_sha && actualSha && !sameCommit(digest.commit_sha, actualSha)
   );
 
   if (!branchMismatch && !shaMismatch) return null;
