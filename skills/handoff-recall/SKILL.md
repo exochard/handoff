@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: handoff-recall
 description: Ask the user's own notes a question and get the matching lines back with their file, line and date, never a summary.
 when_to_use: When the task touches something the project or the operator may have decided before (a deploy path, a convention, a past failure), before re-deriving it from the code or asking again. Also when the prompt router injected a [handoff:recall] block and you want the rest of that note.

@@ -2,6 +2,18 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.4.2 — 2026-11-27
+
+### Changed
+
+- The `handoff` skill body is 4.3k characters instead of 19k: the same six steps and
+  rules, with the HANDOFF.md template in `references/format.md` and the optional
+  memory step in `references/memory.md`, read when needed. The skill loads into
+  dozens of sessions a month and stays in context for the rest of each.
+- `handoff-recall` and `handoff-resume` are slash commands only
+  (`disable-model-invocation: true`): the model never invoked them in 30 days, and
+  their descriptions left the skill listing every session reads.
+
 ## handoff 3.4.1 — 2026-10-27
 
 ### Fixed
