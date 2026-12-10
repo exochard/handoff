@@ -2,6 +2,13 @@
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## handoff 3.4.3 — 2026-12-10
+
+### Fixed
+
+- The install command in the README names this repository's current address; the
+  old account's address no longer answers.
+
 ## handoff 3.4.2 — 2026-11-27
 
 ### Changed

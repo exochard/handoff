@@ -92,7 +92,7 @@ file instead of a fragmented set of stores. Use both if useful — a project-sco
 From within Claude Code:
 
 ```
-/plugin marketplace add https://github.com/clochard04/handoff
+/plugin marketplace add https://github.com/exochard/handoff
 /plugin install handoff@handoff
 ```
 
